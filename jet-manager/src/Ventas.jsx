@@ -1,23 +1,22 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import {
   Plus, X, Save, ShoppingCart, Search, Edit2, Trash2,
   AlertCircle, Package, ChevronDown, ArrowUpRight,
   ArrowDownRight, TrendingUp, DollarSign, RefreshCw,
   Eye, Tag, FileText, CheckCircle2, Clock, XCircle,
-  Info, ChevronUp, RotateCcw,
+  Info, ChevronUp, RotateCcw, Loader2, Globe,
 } from 'lucide-react'
 import { formatCLP, MESES_FULL } from './constants.js'
 import { DARK } from './theme.js'
+import { storage } from './storage.js'
 import { validateNumber, errorMsgStyle } from './utils/validation.js'
+import { isMLConnected, syncOrders, deduplicateVentas } from './services/mercadolibre.js'
 
 // ─── Canales de venta ─────────────────────────────────────────────
 const CANALES = ['MercadoLibre', 'Venta directa', 'Instagram', 'WhatsApp', 'Otra']
 
-// ─── Comisiones MercadoLibre Chile 2025 ──────────────────────────
-// Fuente: tarifas oficiales ML Chile
-// Plan Clásico (listado normal): varía por categoría
-// Estas son las tasas estándar vigentes. El usuario puede ajustar.
-const COMISIONES_ML = {
+// ─── Comisiones MercadoLibre Chile 2025 (valores por defecto) ────
+export const DEFAULT_COMISIONES_ML = {
   'Electrónica':          13,
   'Accesorios Auto':      11,
   'Hogar':                12,
@@ -30,6 +29,15 @@ const COMISIONES_ML = {
   'Mascotas':             13,
   'Cocina':               12,
   'Otro':                 13,
+}
+
+// Cargar comisiones configuradas o usar defaults
+export function loadComisionesML() {
+  try {
+    const stored = storage.get('jet_ml_comisiones')
+    if (stored?.value) return JSON.parse(stored.value)
+  } catch { /* ignore */ }
+  return { ...DEFAULT_COMISIONES_ML }
 }
 
 // ─── Estados de venta ─────────────────────────────────────────────
@@ -45,16 +53,17 @@ const ESTADOS = [
 // Precio de venta = precio bruto (incluye IVA)
 // IVA débito = precioVenta * 19/119
 // Base neta = precioVenta * 100/119
-export const calcVenta = ({ precioVenta, comisionPct, costoUnitario, unidades = 1 }) => {
+export const calcVenta = ({ precioVenta, comisionPct, costoUnitario, unidades = 1, comisionExtra = 0 }) => {
   const total       = precioVenta * unidades
   const ivaDebito   = Math.round(total * 19 / 119)      // IVA incluido en precio
   const neto        = total - ivaDebito                  // base neta sin IVA
   const comision    = Math.round(total * (comisionPct / 100))
-  const ingresoNeto = total - comision                   // ingreso tras comisión ML
+  const comisionExtraCLP = Math.round(comisionExtra || 0)  // cargos extra ML (envío, impuestos, costos operativos)
+  const ingresoNeto = total - comision - comisionExtraCLP  // ingreso tras comisiones
   const costo       = (costoUnitario || 0) * unidades
   const utilidad    = ingresoNeto - costo                // utilidad bruta
   const margen      = ingresoNeto > 0 ? (utilidad / ingresoNeto * 100) : 0
-  return { total, ivaDebito, neto, comision, ingresoNeto, costo, utilidad, margen }
+  return { total, ivaDebito, neto, comision, comisionExtra: comisionExtraCLP, ingresoNeto, costo, utilidad, margen }
 }
 
 const TIPOS_DOCUMENTO = [
@@ -69,6 +78,7 @@ const emptyForm = (productos) => ({
   unidades:       1,
   precioVenta:    '',
   comisionPct:    13,
+  comisionExtra:  0,
   estado:         'completada',
   notas:          '',
   nroOrden:       '',
@@ -76,7 +86,7 @@ const emptyForm = (productos) => ({
 })
 
 // ─── MODAL Nueva / Editar Venta ───────────────────────────────────
-function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
+function VentaModal({ venta, onSave, onClose, productos, comisionesML, t, isDark }) {
   const tc = t || DARK
   const isEdit = !!venta
 
@@ -88,6 +98,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
       unidades:      venta.unidades      || 1,
       precioVenta:   venta.precioVenta   || '',
       comisionPct:   venta.comisionPct   ?? 13,
+      comisionExtra: venta.comisionExtra ?? 0,
       estado:        venta.estado        || 'completada',
       notas:         venta.notas         || '',
       nroOrden:      venta.nroOrden      || '',
@@ -108,7 +119,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
       if (k === 'productoId') {
         const prod = productos.find(p => p.id === v)
         if (prod && next.canal === 'MercadoLibre') {
-          next.comisionPct = COMISIONES_ML[prod.categoria] ?? 13
+          next.comisionPct = comisionesML[prod.categoria] ?? 13
           next.precioVenta = prod.precioVenta ?? ''
         }
       }
@@ -117,7 +128,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
         if (v !== 'MercadoLibre') next.comisionPct = 0
         else {
           const prod = productos.find(p => p.id === next.productoId)
-          if (prod) next.comisionPct = COMISIONES_ML[prod.categoria] ?? 13
+          if (prod) next.comisionPct = comisionesML[prod.categoria] ?? 13
         }
       }
       return next
@@ -138,6 +149,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
         comisionPct:    parseFloat(form.comisionPct) || 0,
         costoUnitario:  prodSeleccionado?.costoCPP || prodSeleccionado?.ultimoCostoTotal || 0,
         unidades:       parseInt(form.unidades) || 1,
+        comisionExtra:  parseFloat(form.comisionExtra) || 0,
       })
     : null
 
@@ -174,13 +186,15 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
       comisionPct:   parseFloat(form.comisionPct) || 0,
       costoUnitario: prodSeleccionado?.costoCPP || prodSeleccionado?.ultimoCostoTotal || 0,
       unidades:      parseInt(form.unidades) || 1,
+      comisionExtra: parseFloat(form.comisionExtra) || 0,
     })
     onSave({
       ...(venta || {}),
       ...form,
-      precioVenta:  parseFloat(form.precioVenta),
-      comisionPct:  parseFloat(form.comisionPct) || 0,
-      unidades:     parseInt(form.unidades) || 1,
+      precioVenta:   parseFloat(form.precioVenta),
+      comisionPct:   parseFloat(form.comisionPct) || 0,
+      comisionExtra: parseFloat(form.comisionExtra) || 0,
+      unidades:      parseInt(form.unidades) || 1,
       ...c,
     })
   }
@@ -362,7 +376,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
               textTransform:'uppercase', letterSpacing:1, marginBottom:12 }}>
               💰 Precio y condiciones de la venta
             </div>
-            <div style={{ display:'grid', gridTemplateColumns:'1.2fr 1fr 1fr', gap:12 }}>
+            <div style={{ display:'grid', gridTemplateColumns:'1.2fr 0.8fr 1fr 1fr', gap:12 }}>
               <div>
                 {lbl('Precio de venta (CLP)', true)}
                 <input type="number" value={form.precioVenta}
@@ -412,6 +426,19 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
                   <div style={{ fontSize:10, color: tc.textGhost, marginTop:2 }}>0% para venta directa</div>
                 )}
               </div>
+              <div>
+                {lbl('Comisión extra (CLP)')}
+                <input type="number" value={form.comisionExtra}
+                  onChange={e => { const v = e.target.value; if (v === '' || Number(v) >= 0) set('comisionExtra', v === '' ? 0 : v) }}
+                  placeholder="0"
+                  style={{ ...inpStyle(false), fontFamily:"'JetBrains Mono',monospace" }}
+                  onFocus={e => e.target.style.borderColor='#3b82f6'}
+                  onBlur={e  => e.target.style.borderColor= tc.borderInput}
+                />
+                <div style={{ fontSize:10, color: tc.textGhost, marginTop:2 }}>
+                  Cargos adicionales: envío, impuestos ML, costos operativos
+                </div>
+              </div>
             </div>
           </div>
 
@@ -430,6 +457,7 @@ function VentaModal({ venta, onSave, onClose, productos, t, isDark }) {
                   ['IVA débito (19% incluido)', formatCLP(calc.ivaDebito)],
                   ['Neto sin IVA', formatCLP(calc.neto)],
                   [`Comisión ${form.canal} (${form.comisionPct}%)`, `- ${formatCLP(calc.comision)}`],
+                  ...(calc.comisionExtra > 0 ? [['Comisión extra (cargos adicionales)', `- ${formatCLP(calc.comisionExtra)}`]] : []),
                   ['Ingreso neto', formatCLP(calc.ingresoNeto)],
                   ['Costo mercadería', `- ${formatCLP(calc.costo)}`],
                 ].map(([k,v]) => (
@@ -560,6 +588,7 @@ function DevolucionModal({ venta, onConfirm, onClose, productos, t, isDark }) {
       comisionPct:   venta.comisionPct || 0,
       costoUnitario: prod?.costoCPP || prod?.ultimoCostoTotal || 0,
       unidades:      unidadesDevueltas,
+      comisionExtra: Math.round((venta.comisionExtra || 0) / (venta.unidades || 1) * unidadesDevueltas),
     })
   }, [venta, prod, unidadesDevueltas])
 
@@ -736,6 +765,9 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
   const ventas    = data.ventas_reg   || []   // ventas registradas (no confundir con data.ventas = meses)
   const productos = data.productos    || []
 
+  const [comisionesML, setComisionesML] = useState(loadComisionesML)
+  useEffect(() => { setComisionesML(loadComisionesML()) }, [])
+
   const [busqueda, setBusqueda]           = useState('')
   const [filtroEstado, setFiltroEstado]   = useState('todos')
   const [filtroCanal, setFiltroCanal]     = useState('todos')
@@ -749,6 +781,8 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
   const [showMesFiltro, setShowMesFiltro]     = useState(false)
   const [showInfoFacturacion, setShowInfoFacturacion] = useState(false)
   const [devolviendo, setDevolviendo]               = useState(null)
+  const [mlSyncing, setMlSyncing]                   = useState(false)
+  const [mlSyncMsg, setMlSyncMsg]                   = useState('')
 
   const ventasFiltradas = useMemo(() => {
     let arr = [...ventas]
@@ -868,11 +902,13 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
   const handleDevolucion = (venta, { motivo, unidadesDevueltas, notas: notasDev }) => {
     // 1. Calcular montos de la NC (negativos)
     const prod = productos.find(p => p.id === venta.productoId)
+    const comisionExtraProporcional = Math.round((venta.comisionExtra || 0) / (venta.unidades || 1) * unidadesDevueltas)
     const calc = calcVenta({
       precioVenta:   venta.precioVenta,
       comisionPct:   venta.comisionPct || 0,
       costoUnitario: prod?.costoCPP || prod?.ultimoCostoTotal || 0,
       unidades:      unidadesDevueltas,
+      comisionExtra: comisionExtraProporcional,
     })
 
     const fechaDevolucion = new Date().toISOString().split('T')[0]
@@ -900,6 +936,7 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
       tipoDocumento:  'nc_emitida',
       notas:          `NC por devolución: ${motivo}${notasDev ? ' — ' + notasDev : ''}`,
       nroOrden:       venta.nroOrden || '',
+      comisionExtra:  comisionExtraProporcional,
       // Montos negativos
       total:          -calc.total,
       ivaDebito:      -calc.ivaDebito,
@@ -938,6 +975,39 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
     if (detalle?.id === venta.id) setDetalle(null)
   }
 
+  // ── Sincronizar ventas ML ─────────────────────────────────
+  const handleMLSync = async () => {
+    setMlSyncing(true); setMlSyncMsg('')
+    try {
+      // Build product map: mlItemId → productoId
+      const productoMap = {}
+      productos.forEach(p => { if (p.mlItemId) productoMap[p.mlItemId] = p.id; if (p.sku) productoMap[p.sku] = p.id })
+
+      const dateFrom = `${currentYear}-01-01T00:00:00.000-03:00`
+      const dateTo = `${currentYear}-12-31T23:59:59.999-03:00`
+      const result = await syncOrders({ dateFrom, dateTo, productoMap })
+
+      // Dedup
+      const newVentas = deduplicateVentas(ventas, result.ventas)
+      if (newVentas.length === 0) {
+        setMlSyncMsg(`Sin ventas nuevas (${result.total} órdenes revisadas)`)
+      } else {
+        // Enrich with calcs
+        const enriched = newVentas.map(v => {
+          const prod = productos.find(p => p.id === v.productoId)
+          const calc = calcVenta({ precioVenta: v.precioVenta / (v.unidades || 1), comisionPct: v.comisionPct, costoUnitario: prod?.costoCPP || 0, unidades: v.unidades, comisionExtra: v.comisionExtra })
+          return { ...v, ...calc }
+        })
+        saveData({ ...data, ventas_reg: [...ventas, ...enriched] })
+        setMlSyncMsg(`${enriched.length} ventas importadas de MercadoLibre`)
+      }
+    } catch (err) {
+      setMlSyncMsg('Error: ' + err.message)
+    }
+    setMlSyncing(false)
+    setTimeout(() => setMlSyncMsg(''), 5000)
+  }
+
   const estadoBadge = (estado) => {
     const e = ESTADOS.find(e => e.id === estado) || ESTADOS[0]
     return (
@@ -961,16 +1031,37 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
             {currentYear} · {ventas.length} venta(s) · IVA calculado automáticamente (precio incluye IVA)
           </p>
         </div>
-        <button onClick={() => setModalNuevo(true)} style={{
-          display:'flex', alignItems:'center', gap:8, padding:'10px 18px', borderRadius:10,
-          background:'linear-gradient(135deg,#1d4ed8,#0891b2)', border:'none',
-          color:'white', fontSize:13, fontWeight:700, cursor:'pointer',
-          boxShadow:'0 4px 20px rgba(29,78,216,0.3)', transition:'all .15s' }}
-          onMouseEnter={e => { e.currentTarget.style.transform='translateY(-1px)'; e.currentTarget.style.boxShadow='0 6px 24px rgba(29,78,216,0.4)' }}
-          onMouseLeave={e => { e.currentTarget.style.transform='translateY(0)';   e.currentTarget.style.boxShadow='0 4px 20px rgba(29,78,216,0.3)' }}>
-          <Plus size={15}/> Nueva Venta
-        </button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {isMLConnected() && (
+            <button onClick={handleMLSync} disabled={mlSyncing} style={{
+              display:'flex', alignItems:'center', gap:7, padding:'10px 16px', borderRadius:10,
+              background: 'rgba(255,214,0,0.1)', border: '1px solid rgba(255,214,0,0.3)',
+              color:'#fbbf24', fontSize:12.5, fontWeight:700, cursor: mlSyncing ? 'wait' : 'pointer', opacity: mlSyncing ? 0.6 : 1 }}>
+              {mlSyncing ? <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Globe size={14} />}
+              {mlSyncing ? 'Sincronizando...' : 'Sync ML'}
+            </button>
+          )}
+          <button onClick={() => setModalNuevo(true)} style={{
+            display:'flex', alignItems:'center', gap:8, padding:'10px 18px', borderRadius:10,
+            background:'linear-gradient(135deg,#1d4ed8,#0891b2)', border:'none',
+            color:'white', fontSize:13, fontWeight:700, cursor:'pointer',
+            boxShadow:'0 4px 20px rgba(29,78,216,0.3)', transition:'all .15s' }}
+            onMouseEnter={e => { e.currentTarget.style.transform='translateY(-1px)'; e.currentTarget.style.boxShadow='0 6px 24px rgba(29,78,216,0.4)' }}
+            onMouseLeave={e => { e.currentTarget.style.transform='translateY(0)';   e.currentTarget.style.boxShadow='0 4px 20px rgba(29,78,216,0.3)' }}>
+            <Plus size={15}/> Nueva Venta
+          </button>
+        </div>
       </div>
+
+      {/* ML Sync message */}
+      {mlSyncMsg && (
+        <div style={{ marginBottom: 12, padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+          background: mlSyncMsg.startsWith('Error') ? 'rgba(239,68,68,0.08)' : 'rgba(16,185,129,0.08)',
+          border: `1px solid ${mlSyncMsg.startsWith('Error') ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)'}`,
+          color: mlSyncMsg.startsWith('Error') ? '#f87171' : '#34d399' }}>
+          {mlSyncMsg}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:13, marginBottom:16 }}>
@@ -1200,7 +1291,7 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
                         <span>🛒 {v.canal}</span>
                         <span>{v.unidades} un. × {formatCLP(v.precioVenta)}</span>
                         {v.nroOrden && <span>#{v.nroOrden}</span>}
-                        <span>Comisión: {v.comisionPct}%</span>
+                        <span>Comisión: {v.comisionPct}%{(v.comisionExtra||0) > 0 ? ` + ${formatCLP(v.comisionExtra)}` : ''}</span>
                         <span style={{ color: isDark ? '#60a5fa':'#1d4ed8' }}>
                           IVA: {formatCLP(v.ivaDebito)}
                         </span>
@@ -1317,6 +1408,7 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
                         ['IVA débito (19/119)', formatCLP(detalle.ivaDebito||0)],
                         ['Neto sin IVA', formatCLP(detalle.neto||0)],
                         [`Comisión ${detalle.canal} (${detalle.comisionPct}%)`, `- ${formatCLP(detalle.comision||0)}`],
+                        ...((detalle.comisionExtra||0) > 0 ? [['Comisión extra (cargos ML)', `- ${formatCLP(detalle.comisionExtra)}`]] : []),
                         ['Ingreso neto', formatCLP(detalle.ingresoNeto||0)],
                         ['Costo mercadería', `- ${formatCLP(detalle.costo||0)}`],
                       ].map(([k,v]) => (
@@ -1389,6 +1481,7 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
           onSave={handleSave}
           onClose={() => { setModalNuevo(false); setEditando(null) }}
           productos={productos}
+          comisionesML={comisionesML}
           t={tc} isDark={isDark}
         />
       )}

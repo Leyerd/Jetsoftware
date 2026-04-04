@@ -379,10 +379,8 @@ export default function Proyecciones({ data, currentYear, allData, years, utmDic
       const rliRestante = tasaMensual * mesesRestantes * esc.factor
       const rliAnual = rliYTD + rliRestante
 
-      // IDPC
-      let idpc = 0
-      if (regime === '14d3') idpc = Math.round(Math.max(0, rliAnual) * 0.125)
-      else if (regime === '14a') idpc = Math.round(Math.max(0, rliAnual) * 0.27)
+      // IDPC — centralizado en constants.js (sin hardcodes)
+      const idpc = calcIDPC(regime, rliAnual, currentYear)
 
       // Base IGC (depends on regime)
       let baseIGC = 0

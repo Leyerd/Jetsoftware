@@ -78,7 +78,8 @@ export default function Calendario({ data, currentYear, t, isDark }) {
   const declaraciones   = data.declaracionesF29 || []
   const honorarios      = data.honorarios       || []
   const ventas_reg      = data.ventas_reg       || []
-  const gastos_manuales = data.gastos_manuales  || []
+  const gastos_manuales  = data.gastos_manuales  || []
+  const gastos_operativos = data.gastos_operativos || []
 
   // ── Generar todas las obligaciones del año ─────────────────────
   const obligaciones = useMemo(() => {
@@ -88,6 +89,8 @@ export default function Calendario({ data, currentYear, t, isDark }) {
     const totalHonorarios = honorarios.reduce((a, h) => a + (h.monto || 0), 0)
     const tieneHonorarios = honorarios.length > 0
     const tieneSueldos    = gastos_manuales.some(g =>
+      g.categoria?.toLowerCase().includes('sueldo') || g.categoria?.toLowerCase().includes('remuner')
+    ) || gastos_operativos.some(g =>
       g.categoria?.toLowerCase().includes('sueldo') || g.categoria?.toLowerCase().includes('remuner')
     )
 

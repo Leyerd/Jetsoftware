@@ -8,7 +8,7 @@ import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, BarChart, Bar,
 } from 'recharts'
-import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaPPM, labelRegimen, calcIGC, TRAMOS_IGC_UTA } from './constants.js'
+import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaPPM, labelRegimen, calcIGC, TRAMOS_IGC_UTA, calcGastosOperativos } from './constants.js'
 import { DARK } from './theme.js'
 
 // ─── AUDIT LEGAL ────────────────────────────────────────────
@@ -51,8 +51,9 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
   const retiros        = data.retiros_dueno || []
   const ventas_reg     = (data.ventas_reg     || []).filter(v => v.estado === 'completada')
   const importaciones  = (data.importaciones  || []).filter(i => i.estado === 'recibido')
-  const gastosManuales = data.gastos_manuales || []
-  const declaraciones  = data.declaracionesF29 || []
+  const gastosManuales  = data.gastos_manuales || []
+  const gastosOperativos = data.gastos_operativos || []
+  const declaraciones   = data.declaracionesF29 || []
 
   // ── Estado formulario nuevo retiro ─────────────────────
   const [showForm, setShowForm]     = useState(false)
@@ -80,11 +81,11 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
     const ingresosVentas  = ventas_reg.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
     const comisiones      = ventas_reg.reduce((a, v) => a + (v.comision    || 0), 0)
     const cmv             = ventas_reg.reduce((a, v) => a + (v.costo       || 0), 0)
-    const gastosFlete     = importaciones.reduce((a, i) => a + (i.fleteCLP  || 0), 0)
-    const gastosAduana    = importaciones.reduce((a, i) => a + (i.aduanaCLP || 0), 0)
-    const gastosOtrosImp  = importaciones.reduce((a, i) => a + (i.otrosCLP  || 0), 0)
     const gastosManualesT = gastosManuales.reduce((a, g) => a + (g.monto    || 0), 0)
-    const gastosOp        = gastosFlete + gastosAduana + gastosOtrosImp + gastosManualesT
+    // Flujo de caja: todos los gastos operativos (deducibles y no deducibles)
+    const gastosOperativosT = calcGastosOperativos(data)
+    // Nota: flete/aduana/otros ya incluidos en CMV vía costoCPP — no sumar aparte
+    const gastosOp        = gastosManualesT + gastosOperativosT
     const utilidadBruta   = ingresosVentas - cmv
     const rli             = utilidadBruta - gastosOp
 
@@ -109,7 +110,8 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
       const ing = ventasMes.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
       const cst = ventasMes.reduce((a, v) => a + (v.costo || 0), 0)
       const gast = gastosManuales.filter(g => new Date(g.fecha + 'T12:00:00').getMonth() === mesActual).reduce((a, g) => a + (g.monto || 0), 0)
-      return ing - cst - gast
+      const gastOp = gastosOperativos.filter(g => new Date(g.fecha + 'T12:00:00').getMonth() === mesActual).reduce((a, g) => a + (g.monto || 0), 0)
+      return ing - cst - gast - gastOp
     })()
 
     // IVA pendiente estimado del mes (si no está bloqueado)

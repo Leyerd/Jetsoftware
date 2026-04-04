@@ -413,6 +413,7 @@ export const makeSampleData = (year) => {
     transacciones: [],
     activos_fijos: [],
     perdida_acumulada: 0,
+    changelog: [],
   }
 }
 
@@ -432,6 +433,7 @@ export const NAV = [
   { id: 'rentabilidad',   label: 'Rentabilidad',        icon: 'TrendingUp',      group: 'Análisis' },
   { id: 'finanzas',       label: 'Mis Finanzas',        icon: 'Wallet',          group: 'Análisis' },
   { id: 'proyecciones',   label: 'Proyecciones',        icon: 'TrendingUp',      group: 'Análisis' },
+  { id: 'gastos_op',      label: 'Gastos Operativos',   icon: 'Receipt',         group: 'Operaciones' },
   { id: 'activos_fijos',  label: 'Activos Fijos',       icon: 'Package',         group: 'Operaciones' },
   { id: 'plan_cuentas',   label: 'Plan de Cuentas',     icon: 'BookOpen',        group: 'Contabilidad' },
   { id: 'auditoria',      label: 'Auditoría',           icon: 'FileText',        group: 'Sistema' },
@@ -467,7 +469,7 @@ export const MOD_INFO = {
   f29: {
     label: 'Formulario 29 — IVA Mensual',
     desc: 'Declaración mensual de IVA con cálculo automático y PPM correcto por régimen (Circ. N°53 SII).',
-    features: ['IVA débito/crédito calculado automáticamente', 'PPM 0,125% (Pro-Pyme 14D8/14D3) / 1,5% (14A) — Ley 21.755', 'Remanente arrastrado período anterior', 'Historial de declaraciones por mes', 'Guía paso a paso para sii.cl'],
+    features: ['IVA débito/crédito calculado automáticamente', 'PPM: 14D8 0,2% / 14D3 0,125% (AC2025-27) / 14A 1,5% — Circ. N°53 SII + Ley 21.755', 'Remanente arrastrado período anterior', 'Historial de declaraciones por mes', 'Guía paso a paso para sii.cl'],
   },
   f22: {
     label: 'Formulario 22 — Renta Anual Empresa',
@@ -505,4 +507,77 @@ export const MOD_INFO = {
     desc: 'Datos de empresa, 3 regímenes tributarios, exportar/importar BD y respaldos.',
     features: ['Datos empresa EIRL y RUT', 'Selector 3 regímenes: 14D8 / 14D3 / 14A', 'Tipo de cambio USD/CLP automático vía API', 'Exportar / importar base de datos completa'],
   },
+  gastos_operativos: {
+    label: 'Gastos Operativos',
+    desc: 'Registro de gastos deducibles según Art. 31 LIR para el cálculo correcto del RLI.',
+    features: ['Categorías: arriendo, servicios, transporte, insumos, marketing', 'Clasificación deducible/no deducible', 'Integración con F22 línea 107', 'Resumen mensual y anual'],
+  },
+}
+
+// ── Categorías de gastos operativos (Art. 31 LIR) ─────────────────
+export const CATEGORIAS_GASTOS = [
+  { id: 'arriendo', label: 'Arriendo', deducible: true },
+  { id: 'servicios', label: 'Servicios básicos', deducible: true },
+  { id: 'transporte', label: 'Transporte y envíos', deducible: true },
+  { id: 'insumos', label: 'Insumos y materiales', deducible: true },
+  { id: 'marketing', label: 'Marketing y publicidad', deducible: true },
+  { id: 'software', label: 'Software y herramientas', deducible: true },
+  { id: 'contabilidad', label: 'Contabilidad y asesoría', deducible: true },
+  { id: 'seguros', label: 'Seguros', deducible: true },
+  { id: 'mantencion', label: 'Mantención', deducible: true },
+  { id: 'otros', label: 'Otros gastos', deducible: true },
+]
+
+// ── Helper: sumar gastos operativos ──────────────────────────────
+// soloDeducibles=true → para cálculos de RLI/impuestos (Art. 31 LIR)
+// soloDeducibles=false → para flujo de caja (todo gasto efectivamente pagado)
+export const calcGastosOperativos = (data, { soloDeducibles = false } = {}) => {
+  const ops = data.gastos_operativos || []
+  const filtrados = soloDeducibles ? ops.filter(g => g.deducible !== false) : ops
+  return filtrados.reduce((a, g) => a + (g.monto || 0), 0)
+}
+
+// ── Arrastre de datos entre años ──────────────────────────────────
+// Arrastra inventario (productos con stock) y remanente IVA del año anterior
+export const carryOverYear = (prevYearData, newYear) => {
+  const empty = {
+    year: newYear,
+    regime: prevYearData?.regime || '14d8',
+    empresa: prevYearData?.empresa || {},
+    ventas: Array.from({ length: 12 }, (_, i) => ({ mes: i + 1, ingresos: 0, egresos: 0, ivaDebito: 0, ivaCredito: 0, utilidad: 0, ppm: 0 })),
+    productos: [], importaciones: [], ventas_reg: [],
+    gastos_manuales: [], gastos_operativos: [],
+    honorarios: [], retiros_dueno: [],
+    declaracionesF29: [], transacciones: [],
+    activos_fijos: [], changelog: [],
+  }
+
+  if (!prevYearData) return empty
+
+  // Arrastrar productos con stock
+  const productos = (prevYearData.productos || []).map(p => ({
+    ...p,
+    // Mantener stock, CPP, nombre, SKU, categoría
+    historial: [], // Resetear historial de movimientos del nuevo año
+  }))
+  empty.productos = productos
+
+  // Arrastrar activos fijos (actualizando depreciación)
+  empty.activos_fijos = (prevYearData.activos_fijos || []).map(a => ({ ...a }))
+
+  // Arrastrar remanente IVA del último mes
+  const lastMonth = (prevYearData.ventas || []).find(v => v.mes === 12)
+  if (lastMonth) {
+    const remanente = (lastMonth.ivaCredito || 0) - (lastMonth.ivaDebito || 0)
+    if (remanente > 0) {
+      empty.iva_remanente_anterior = remanente
+    }
+  }
+
+  // Arrastrar pérdida tributaria acumulada
+  if (prevYearData.perdida_acumulada) {
+    empty.perdida_acumulada = prevYearData.perdida_acumulada
+  }
+
+  return empty
 }

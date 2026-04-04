@@ -3,12 +3,15 @@
 // API síncrona con cache en memoria + IndexedDB como backend persistente
 // Migra automáticamente datos existentes de localStorage a IndexedDB
 // Fallback a localStorage si IndexedDB no está disponible
+// Incluye: retry con backoff, callbacks de error, verificación post-save
 // ══════════════════════════════════════════════════════════════════════
 
 const PREFIX = 'jet::'
 const DB_NAME = 'JetManagerDB'
 const DB_VERSION = 1
 const STORE_NAME = 'keyval'
+const MAX_RETRIES = 3
+const RETRY_BASE_MS = 200
 
 // ─── Cache en memoria (permite API síncrona) ───────────────────────
 const cache = new Map()
@@ -17,6 +20,16 @@ const cache = new Map()
 let db = null
 let idbAvailable = false
 let migrationDone = false
+
+// ─── Callbacks de error ───────────────────────────────────────────
+const errorListeners = []
+
+function notifyError(error, context) {
+  const info = { error, context, timestamp: new Date().toISOString() }
+  for (const cb of errorListeners) {
+    try { cb(info) } catch { /* ignore listener errors */ }
+  }
+}
 
 // ─── Inicializar IndexedDB ─────────────────────────────────────────
 function openDB() {
@@ -34,13 +47,26 @@ function openDB() {
   })
 }
 
-// ─── Operaciones IndexedDB (fire-and-forget desde API síncrona) ────
-function idbSet(key, value) {
+// ─── Operaciones IndexedDB con retry ───────────────────────────────
+function idbSet(key, value, retries = MAX_RETRIES) {
   if (!db) return
   try {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     tx.objectStore(STORE_NAME).put(value, key)
-  } catch { /* silently fail, cache is authoritative */ }
+    tx.onerror = () => {
+      if (retries > 0) {
+        setTimeout(() => idbSet(key, value, retries - 1), RETRY_BASE_MS * (MAX_RETRIES - retries + 1))
+      } else {
+        notifyError(tx.error, `idbSet failed after ${MAX_RETRIES} retries for key: ${key}`)
+      }
+    }
+  } catch (err) {
+    if (retries > 0) {
+      setTimeout(() => idbSet(key, value, retries - 1), RETRY_BASE_MS * (MAX_RETRIES - retries + 1))
+    } else {
+      notifyError(err, `idbSet exception for key: ${key}`)
+    }
+  }
 }
 
 function idbDelete(key) {
@@ -128,6 +154,19 @@ function initCache() {
 
 initCache()
 
+// ── Verificación post-guardado ─────────────────────────────────────
+function verifyPostSave(key, expectedValue) {
+  try {
+    const stored = localStorage.getItem(`${PREFIX}${key}`)
+    if (stored === expectedValue) return true
+    // Mismatch — notify
+    notifyError(new Error('Post-save verification failed'), `Key: ${key}, stored length: ${stored?.length}, expected length: ${expectedValue?.length}`)
+    return false
+  } catch {
+    return false // Can't verify, but data is in cache + IDB
+  }
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // API PÚBLICA — Compatible con la interfaz anterior
 // ══════════════════════════════════════════════════════════════════════
@@ -153,18 +192,22 @@ export const storage = {
       // Escribir en cache + localStorage (síncrono)
       cache.set(key, value)
       localStorage.setItem(`${PREFIX}${key}`, value)
-      // Escribir en IndexedDB (async, fire-and-forget)
+      // Escribir en IndexedDB (async, con retry)
       idbSet(key, value)
+      // Verificar post-guardado
+      verifyPostSave(key, value)
       return { key, value }
     } catch (err) {
       // Capturar QuotaExceededError de localStorage
       if (err?.name === 'QuotaExceededError' || err?.code === 22 || err?.code === 1014) {
         console.error('[Jet Manager] localStorage lleno — QuotaExceededError')
+        notifyError(err, `QuotaExceeded for key: ${key}`)
         // Aún así guardar en IndexedDB (tiene mucho más espacio)
         cache.set(key, value)
         idbSet(key, value)
         return { error: 'QUOTA_EXCEEDED', key, fallbackIDB: idbAvailable }
       }
+      notifyError(err, `set() failed for key: ${key}`)
       return null
     }
   },
@@ -186,6 +229,30 @@ export const storage = {
       return { keys }
     } catch {
       return { keys: [] }
+    }
+  },
+
+  // ─── Exportar todos los datos jet:: ──────────────────────
+  exportAll: () => {
+    try {
+      const result = {}
+      for (const [key, val] of cache.entries()) {
+        result[key] = val
+      }
+      return result
+    } catch {
+      return {}
+    }
+  },
+
+  // ─── Registrar callback de errores ──────────────────────
+  onError: (callback) => {
+    if (typeof callback === 'function') {
+      errorListeners.push(callback)
+      return () => {
+        const idx = errorListeners.indexOf(callback)
+        if (idx >= 0) errorListeners.splice(idx, 1)
+      }
     }
   },
 

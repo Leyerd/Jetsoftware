@@ -109,6 +109,67 @@ export const formatRUT = (rut) => {
   return body.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + dv
 }
 
+// ─── Validación de fecha con restricciones ─────────────────────────
+// Opciones: notFuture (no permitir fechas futuras), matchYear (año debe coincidir)
+export const validateDate = (fecha, opts = {}) => {
+  const { notFuture = false, matchYear, required = false, label = 'Fecha' } = opts
+  if (!fecha || !String(fecha).trim()) {
+    if (required) return { valid: false, error: `${label} es obligatorio` }
+    return { valid: true, error: null }
+  }
+
+  const d = new Date(fecha + 'T12:00:00')
+  if (isNaN(d.getTime())) return { valid: false, error: `${label} no es una fecha válida` }
+
+  const year = d.getFullYear()
+  if (year < 2000 || year > 2100) return { valid: false, error: `${label}: año fuera de rango (2000-2100)` }
+
+  if (notFuture) {
+    const today = new Date()
+    today.setHours(23, 59, 59, 999)
+    if (d > today) return { valid: false, error: `${label} no puede ser una fecha futura` }
+  }
+
+  if (matchYear !== undefined && year !== matchYear) {
+    return { valid: false, error: `${label}: el año (${year}) no coincide con el año activo (${matchYear})` }
+  }
+
+  return { valid: true, error: null, date: d }
+}
+
+// ─── Validación de año coincidente ─────────────────────────────────
+export const validateYearMatch = (fecha, expectedYear) => {
+  if (!fecha) return { valid: true, error: null }
+  const year = new Date(fecha + 'T12:00:00').getFullYear()
+  if (year !== expectedYear) {
+    return { valid: false, error: `El año de la fecha (${year}) no coincide con el año activo (${expectedYear})` }
+  }
+  return { valid: true, error: null }
+}
+
+// ─── Sanitización de strings contra XSS ────────────────────────────
+// Escapa caracteres HTML peligrosos en strings importados
+const HTML_ESCAPE_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#x27;', '/': '&#x2F;' }
+
+export const sanitizeString = (str) => {
+  if (typeof str !== 'string') return str
+  return str.replace(/[&<>"'/]/g, char => HTML_ESCAPE_MAP[char] || char)
+}
+
+// Sanitiza recursivamente un objeto (para backups importados)
+export const sanitizeObject = (obj) => {
+  if (typeof obj === 'string') return sanitizeString(obj)
+  if (Array.isArray(obj)) return obj.map(sanitizeObject)
+  if (obj && typeof obj === 'object') {
+    const result = {}
+    for (const [key, value] of Object.entries(obj)) {
+      result[key] = sanitizeObject(value)
+    }
+    return result
+  }
+  return obj
+}
+
 // ─── Estilos de error para campos ───────────────────────────────────
 // Uso: aplicar al style del input cuando hay error
 export const errorBorderStyle = (hasError) => hasError ? { borderColor: '#ef4444' } : {}

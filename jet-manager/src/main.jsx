@@ -18,9 +18,20 @@ class ErrorBoundary extends React.Component {
           <pre style={{ color: '#94a3b8', fontSize: 11, whiteSpace: 'pre-wrap', background: '#060c1a', padding: 16, borderRadius: 8 }}>
             {this.state.info?.componentStack}
           </pre>
-          <button onClick={() => { localStorage.clear(); window.location.reload() }}
+          <button onClick={() => {
+              if (window.confirm('Esto eliminará todos los datos de Jet Manager. ¿Continuar?')) {
+                const keysToRemove = []
+                for (let i = 0; i < localStorage.length; i++) {
+                  const k = localStorage.key(i)
+                  if (k && k.startsWith('jet::')) keysToRemove.push(k)
+                }
+                keysToRemove.forEach(k => localStorage.removeItem(k))
+                try { indexedDB.deleteDatabase('JetManagerDB') } catch {}
+                window.location.reload()
+              }
+            }}
             style={{ marginTop: 20, padding: '10px 20px', background: '#1d4ed8', color: 'white', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 14 }}>
-            Limpiar caché y reiniciar
+            Limpiar datos Jet Manager y reiniciar
           </button>
         </div>
       )

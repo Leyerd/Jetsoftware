@@ -9,7 +9,8 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, LineChart, Line, ReferenceLine,
 } from 'recharts'
-import { MESES, MESES_FULL, formatCLP, normalizarRegimen, calcIDPC, tasaIDPC, tasaPPM, labelRegimen, calcCorreccionMonetaria } from './constants.js'
+import { MESES, MESES_FULL, formatCLP, normalizarRegimen, calcIDPC, tasaIDPC, tasaPPM, labelRegimen, calcCorreccionMonetaria, calcGastosOperativos } from './constants.js'
+import { exportEstadoResultados } from './utils/pdfExport.js'
 import { DARK } from './theme.js'
 
 // ─── NOTAS LEGALES / CONTABLES ────────────────────────────────────
@@ -62,12 +63,18 @@ const calcEstadoResultados = (data, currentYear) => {
     return acc
   }, {})
 
+  // Gastos operativos Art. 31 LIR (solo deducibles para RLI)
+  const gastosOperativosTotal = calcGastosOperativos(data, { soloDeducibles: true })
+  const gastosOperativosPorCategoria = (data.gastos_operativos || [])
+    .filter(g => g.deducible !== false)
+    .reduce((acc, g) => { acc[g.categoria] = (acc[g.categoria] || 0) + (g.monto || 0); return acc }, {})
+
   // Honorarios = gasto deducible de RLI (monto BRUTO, Art. 31 N°1 LIR)
   const gastosHonorariosTotal = gastoHonorarios
 
-  // Gastos operacionales = comisiones ML + gastos manuales + honorarios
+  // Gastos operacionales = comisiones ML + gastos manuales + gastos operativos + honorarios
   // (flete/aduana/otros YA están incluidos en el CMV vía costoUnitario/CPP)
-  const gastosOperac = comisionesTotal + gastosManualesTotal + gastosHonorariosTotal
+  const gastosOperac = comisionesTotal + gastosManualesTotal + gastosOperativosTotal + gastosHonorariosTotal
 
   // EBITDA
   const ebitda = utilidadBruta - gastosOperac
@@ -88,6 +95,7 @@ const calcEstadoResultados = (data, currentYear) => {
     ingresosVentas, ivaDebitoTotal, comisionesTotal, cmv,
     utilidadBruta, gastosFlete, gastosAduana, gastosOtros,
     gastosManualesTotal, gastosManualesPorCategoria,
+    gastosOperativosTotal, gastosOperativosPorCategoria,
     gastosHonorariosTotal,
     gastosOperac, ebitda, ppmAnual, rli, idpc, resultadoEjercicio,
     margenBruto: ingresosVentas > 0 ? utilidadBruta / ingresosVentas * 100 : 0,
@@ -123,6 +131,7 @@ const calcBalance = (data, eerr) => {
   const ingresosCobrados = ventasCompl.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
   const egresosPagados   = impRecibidas.reduce((a, i) => a + (i.totalCLP || 0), 0)
     + gastosManuales.reduce((a, g) => a + (g.monto || 0), 0)
+    + (data.gastos_operativos || []).reduce((a, g) => a + (g.monto || 0), 0)
     + honorarios.reduce((a, h) => a + (h.monto || 0), 0)
     + retirosDueno.reduce((a, r) => a + (r.monto || 0), 0)
   const ivaPagado = (data.declaracionesF29 || []).filter(d => d.pagada).reduce((a, d) => a + (d.totalAPagar || 0), 0)
@@ -314,7 +323,7 @@ export default function Contabilidad({ data, currentYear, onDataChange, t, isDar
                   const csv = ['Concepto;Monto',
                     `Ingresos por Ventas;${eer.ingresosVentas}`, `(-) Costo de Ventas (CMV);${eer.cmv}`,
                     `= Utilidad Bruta;${eer.utilidadBruta}`, `(-) Comisiones ML;${eer.comisionesTotal}`,
-                    `(-) Gastos Manuales;${eer.gastosManualesTotal}`, `(-) Honorarios;${eer.gastosHonorariosTotal}`,
+                    `(-) Gastos Manuales;${eer.gastosManualesTotal}`, `(-) Gastos Operativos Art.31;${eer.gastosOperativosTotal}`, `(-) Honorarios;${eer.gastosHonorariosTotal}`,
                     `= EBITDA;${eer.ebitda}`, `(-) IDPC;${eer.idpc}`,
                     `= Resultado del Ejercicio;${eer.resultadoEjercicio}`,
                     `PPM Acumulado;${eer.ppmAnual}`,
@@ -343,6 +352,9 @@ export default function Contabilidad({ data, currentYear, onDataChange, t, isDar
                   const rows = flujo.filter(m => m.ingresos || m.egresos).map(m => `${m.mes};${m.ingresos};${m.egresos};${m.iva};${m.neto}`)
                   const csv = [header, ...rows, '', `TOTAL;${totI};${totE};${totIVA};${totI - totE - totIVA}`].join('\n')
                   downloadCSV(`flujo-caja-${currentYear}.csv`, csv)
+                }],
+                ['Estado de Resultados (PDF)', () => {
+                  exportEstadoResultados({ data, currentYear, empresa: data.empresa || {} })
                 }],
               ].map(([lbl, fn]) => (
                 <div key={lbl} onClick={() => { fn(); setShowExport(false) }}
@@ -409,16 +421,22 @@ export default function Contabilidad({ data, currentYear, onDataChange, t, isDar
               <FilaER label="UTILIDAD BRUTA" value={eer.utilidadBruta} subtotal t={tc} isDark={isDark} />
               {eer.gastosOperac > 0 && <>
                 <FilaER label="GASTOS OPERACIONALES" value={eer.gastosOperac} subtotal negativa t={tc} isDark={isDark} />
-                {eer.gastosFlete  > 0 && <FilaER label="Flete / envío importaciones" value={eer.gastosFlete}  indent={1} negativa t={tc} isDark={isDark} />}
-                {eer.gastosAduana > 0 && <FilaER label="Aduana e IVA importación"   value={eer.gastosAduana} indent={1} negativa t={tc} isDark={isDark} />}
-                {eer.gastosOtros  > 0 && <FilaER label="Otros gastos importación"   value={eer.gastosOtros}  indent={1} negativa t={tc} isDark={isDark} />}
+                {eer.comisionesTotal > 0 && <FilaER label="Comisiones MercadoLibre" value={eer.comisionesTotal} indent={1} negativa t={tc} isDark={isDark} />}
                 {Object.entries(eer.gastosManualesPorCategoria).map(([cat, monto]) => (
-                  <FilaER key={cat} label={cat} value={monto} indent={1} negativa t={tc} isDark={isDark} />
+                  <FilaER key={`man-${cat}`} label={`${cat} (manual)`} value={monto} indent={1} negativa t={tc} isDark={isDark} />
+                ))}
+                {Object.entries(eer.gastosOperativosPorCategoria).map(([cat, monto]) => (
+                  <FilaER key={`op-${cat}`} label={`${cat} (Art. 31)`} value={monto} indent={1} negativa t={tc} isDark={isDark} />
                 ))}
                 {eer.gastosHonorariosTotal > 0 && (
-                  <FilaER label="Honorarios pagados (gasto deducible, Art. 31 N°1)" value={eer.gastosHonorariosTotal} indent={1} negativa t={tc} isDark={isDark} />
+                  <FilaER label="Honorarios pagados (Art. 31 N°1)" value={eer.gastosHonorariosTotal} indent={1} negativa t={tc} isDark={isDark} />
                 )}
               </>}
+              {(eer.gastosFlete > 0 || eer.gastosAduana > 0 || eer.gastosOtros > 0) && (
+                <div style={{ fontSize: 10, color: tc.textGhost, padding: '2px 0 4px 16px', fontStyle: 'italic' }}>
+                  Costos importacion (flete {formatCLP(eer.gastosFlete)}, aduana {formatCLP(eer.gastosAduana)}, otros {formatCLP(eer.gastosOtros)}) incluidos en CMV via CPP
+                </div>
+              )}
               <FilaER label="EBITDA" value={eer.ebitda} subtotal t={tc} isDark={isDark} />
               {regime === '14d3' && eer.idpc > 0 && (
                 <FilaER label={`Impuesto 1ª Categoría (IDPC ${(tasaIDPC(regime,currentYear)*100).toFixed(1)}%)`} value={eer.idpc} indent={1} negativa t={tc} isDark={isDark} />

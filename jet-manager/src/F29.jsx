@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaPPM, tasaRetencionHonorarios, labelRegimen } from './constants.js'
 import { DARK } from './theme.js'
-import { createJetPDF, addTableToPDF, addSIIGuide, downloadPDF } from './utils/pdfExport.js'
+import { createJetPDF, addTableToPDF, addSIIGuide, downloadPDF, finalizeAllPages } from './utils/pdfExport.js'
 
 // ─── AUDIT LEGAL ────────────────────────────────────────────────────
 // IVA: 19% (Art. 14 DL 825)
@@ -126,6 +126,9 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
   const [mesActual, setMesActual] = useState(now.getMonth() + 1)
   const [showMesDrop, setShowMesDrop] = useState(false)
   const [verDecl, setVerDecl] = useState(null)
+  const [showChecklist, setShowChecklist] = useState(false)
+  const [checkItems, setCheckItems] = useState({ ventasRegistradas: false, ivaImportaciones: false, remanenteCorrecto: false, ppmVerificado: false })
+  const allChecked = Object.values(checkItems).every(Boolean)
 
   // Declaraciones guardadas
   const declaraciones = data.declaracionesF29 || []
@@ -168,6 +171,8 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
   const cambiarMes = (m) => {
     setMesActual(m)
     setShowMesDrop(false)
+    setShowChecklist(false)
+    setCheckItems({ ventasRegistradas: false, ivaImportaciones: false, remanenteCorrecto: false, ppmVerificado: false })
     const d  = declaraciones.find(d => d.mes === m && d.año === currentYear)
     const dm = data.ventas?.[m - 1] || {}
     const est_bloqueado = !!(d?.bloqueado)
@@ -313,6 +318,7 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
       'Código 315: PPM · Código 151: Retención honorarios',
       `Vencimiento: ${mesVencimiento === 1 ? '20 enero' : `20 ${MESES_FULL[mesVencimiento - 1].toLowerCase()}`} ${añoVencimiento} (online)`,
     ], y)
+    finalizeAllPages(doc)
     downloadPDF(doc, `F29-${currentYear}-${String(mesActual).padStart(2, '0')}.pdf`)
   }
 
@@ -334,9 +340,24 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
           <h1 style={{ fontSize: 21, fontWeight: 800, color: tc.textPrimary, letterSpacing: -0.5, marginBottom: 4 }}>
             Formulario 29 — Declaración IVA
           </h1>
-          <p style={{ fontSize: 12.5, color: tc.textFaint }}>
-            {currentYear} · {labelRegimen(regime)} · PPM {((tasaPPM(regime, 0, currentYear)) * 100).toFixed(2)}% · IVA 19%
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+            <p style={{ fontSize: 12.5, color: tc.textFaint, margin: 0 }}>
+              {currentYear} · {labelRegimen(regime)} · PPM {((tasaPPM(regime, 0, currentYear)) * 100).toFixed(2)}% · IVA 19%
+            </p>
+            <span style={{
+              padding: '2px 10px', borderRadius: 6, fontSize: 10, fontWeight: 700,
+              background: bloqueado
+                ? (declActual?.pagada ? 'rgba(16,185,129,0.1)' : 'rgba(245,158,11,0.1)')
+                : 'rgba(6,182,212,0.1)',
+              color: bloqueado
+                ? (declActual?.pagada ? '#10b981' : '#f59e0b')
+                : '#06b6d4',
+            }}>
+              {bloqueado
+                ? (declActual?.pagada ? 'Declaración oficial (pagada)' : 'Declaración oficial (bloqueada)')
+                : 'Estimación del sistema'}
+            </span>
+          </div>
         </div>
 
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -396,7 +417,7 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
 
           {/* Botón principal: Bloquear o Desbloquear */}
           {!bloqueado ? (
-            <button onClick={bloquearDeclaracion} style={{
+            <button onClick={() => setShowChecklist(true)} style={{
               display: 'flex', alignItems: 'center', gap: 7, padding: '9px 18px', borderRadius: 10,
               background: 'linear-gradient(135deg,#1d4ed8,#0891b2)', border: 'none',
               color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
@@ -875,6 +896,67 @@ export default function F29({ data, currentYear, onDataChange, t, isDark }) {
 
       {verDecl && <ModalVerDeclaracion decl={verDecl} onClose={() => setVerDecl(null)} t={tc} isDark={isDark} />}
       {showMesDrop && <div onClick={() => setShowMesDrop(false)} style={{ position:'fixed', inset:0, zIndex:90 }} />}
+
+      {/* ── Modal Checklist pre-bloqueo ──────────────────────────── */}
+      {showChecklist && (
+        <div onClick={() => setShowChecklist(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, backdropFilter: 'blur(6px)' }}>
+          <div onClick={e => e.stopPropagation()} style={{ background: tc.bgPanel, border: `1px solid ${tc.border}`, borderRadius: 18, width: 440, padding: 26, boxShadow: '0 40px 80px rgba(0,0,0,0.6)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
+              <div>
+                <div style={{ fontSize: 16, fontWeight: 800, color: tc.textPrimary }}>Cierre Mensual — {MESES_FULL[mesActual - 1]}</div>
+                <div style={{ fontSize: 11, color: tc.textFaint, marginTop: 2 }}>Verifica estos puntos antes de bloquear el F29</div>
+              </div>
+              <button onClick={() => setShowChecklist(false)} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: tc.textFaint }}><X size={15} /></button>
+            </div>
+
+            {[
+              { key: 'ventasRegistradas', label: 'Todas las ventas del mes están registradas' },
+              { key: 'ivaImportaciones', label: 'Importaciones con DIN tienen IVA crédito registrado' },
+              { key: 'remanenteCorrecto', label: `Remanente del mes anterior verificado: ${formatCLP(remanteAnterior)}` },
+              { key: 'ppmVerificado', label: `Tasa y monto PPM verificados: ${(tasaPPM(regime, 0, currentYear) * 100).toFixed(3)}% = ${formatCLP(calcs.ppm)}` },
+            ].map(item => (
+              <label key={item.key} style={{
+                display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 12px', borderRadius: 8,
+                cursor: 'pointer', marginBottom: 6,
+                background: checkItems[item.key] ? 'rgba(52,211,153,0.08)' : 'transparent',
+                border: `1px solid ${checkItems[item.key] ? 'rgba(52,211,153,0.2)' : tc.borderFaint}`,
+                transition: 'all 0.15s ease',
+              }}>
+                <input type="checkbox" checked={checkItems[item.key]}
+                  onChange={e => setCheckItems(p => ({ ...p, [item.key]: e.target.checked }))}
+                  style={{ marginTop: 2, accentColor: '#34d399' }} />
+                <span style={{ fontSize: 12.5, color: checkItems[item.key] ? tc.textPrimary : tc.textFaint, lineHeight: 1.5 }}>{item.label}</span>
+              </label>
+            ))}
+
+            <div style={{ marginTop: 16, display: 'flex', gap: 10 }}>
+              <button
+                disabled={!allChecked}
+                onClick={() => {
+                  bloquearDeclaracion()
+                  setShowChecklist(false)
+                  setCheckItems({ ventasRegistradas: false, ivaImportaciones: false, remanenteCorrecto: false, ppmVerificado: false })
+                }}
+                style={{
+                  flex: 1, padding: '10px', borderRadius: 10, border: 'none', fontSize: 13, fontWeight: 700,
+                  cursor: allChecked ? 'pointer' : 'not-allowed',
+                  background: allChecked ? 'linear-gradient(135deg,#1d4ed8,#0891b2)' : (isDark ? '#1e293b' : '#e2e8f0'),
+                  color: allChecked ? 'white' : tc.textFaint,
+                  opacity: allChecked ? 1 : 0.6,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                }}>
+                <Shield size={13} /> Confirmar y Bloquear F29
+              </button>
+              <button onClick={() => setShowChecklist(false)} style={{
+                padding: '10px 16px', borderRadius: 10, background: 'transparent',
+                border: `1px solid ${tc.border}`, color: tc.textFaint, fontSize: 13, cursor: 'pointer',
+              }}>
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

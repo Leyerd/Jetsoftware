@@ -4,7 +4,7 @@ import {
   Calendar, ChevronDown, ChevronUp, ClipboardCheck,
   Building2, User, Shield, BookOpen, Download,
 } from 'lucide-react'
-import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaRetencionHonorarios, tasaPPM, calcIDPC, tasaIDPC, calcRAI, calcSAC, factorCreditoIDPC } from './constants.js'
+import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaRetencionHonorarios, tasaPPM, calcIDPC, tasaIDPC, calcRAI, calcSAC, factorCreditoIDPC, calcGastosOperativos } from './constants.js'
 import { DARK } from './theme.js'
 import { generateCSV, downloadCSV } from './utils/csvExport.js'
 
@@ -154,13 +154,12 @@ export default function DeclaracionesJuradas({ data, currentYear, t, isDark }) {
 
     const ingresosVentas  = ventas_reg.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
     const cmv             = ventas_reg.reduce((a, v) => a + (v.costo || 0), 0)
-    const gastosFlete     = importaciones.reduce((a, i) => a + (i.fleteCLP || 0), 0)
-    const gastosAduana    = importaciones.reduce((a, i) => a + (i.aduanaCLP || 0), 0)
-    const gastosOtrosImp  = importaciones.reduce((a, i) => a + (i.otrosCLP || 0), 0)
+    // Flete/aduana/otros ya incluidos en CMV vía costoCPP — no sumar aparte
     const gastosManualesT = gastosManuales.reduce((a, g) => a + (g.monto || 0), 0)
     const gastosHonorarios = honorarios.reduce((a, h) => a + (h.monto || 0), 0)
+    const gastosOperativosT = calcGastosOperativos(data, { soloDeducibles: true })
 
-    const gastosOp    = gastosFlete + gastosAduana + gastosOtrosImp + gastosManualesT + gastosHonorarios
+    const gastosOp    = gastosManualesT + gastosHonorarios + gastosOperativosT
     const utilBruta   = ingresosVentas - cmv
     const rli         = utilBruta - gastosOp
 
@@ -189,7 +188,7 @@ export default function DeclaracionesJuradas({ data, currentYear, t, isDark }) {
     })
 
     return {
-      ingresosVentas, cmv, gastosOp, utilBruta, rli,
+      ingresosVentas, cmv, gastosManualesT, gastosHonorarios, gastosOperativosT, gastosOp, utilBruta, rli,
       idpc, tasa, ppmAnual, totalRetiros,
       raiData, sacData, raiApertura, sacApertura,
       prestadores: Object.values(prestadores),

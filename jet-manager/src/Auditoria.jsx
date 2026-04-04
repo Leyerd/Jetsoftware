@@ -4,7 +4,7 @@ import {
   FileText, BarChart3, Database, Download,
   Package, DollarSign, ClipboardList, Activity,
 } from 'lucide-react'
-import { formatCLP, MESES_FULL, normalizarRegimen, labelRegimen, tasaPPM } from './constants.js'
+import { formatCLP, MESES, MESES_FULL, normalizarRegimen, labelRegimen, tasaPPM, calcGastosOperativos } from './constants.js'
 import { DARK } from './theme.js'
 
 // ─── Tab button ──────────────────────────────────────────
@@ -34,11 +34,12 @@ const calcEERR = (data) => {
   const cmv = ventas.reduce((a, v) => a + (v.costo || 0), 0)
   const comisiones = ventas.reduce((a, v) => a + (v.comision || 0), 0)
   const gastosTotal = gastos.reduce((a, g) => a + (g.monto || 0), 0)
+  const gastosOpTotal = calcGastosOperativos(data, { soloDeducibles: true })
   const honTotal = honorarios.reduce((a, h) => a + (h.monto || 0), 0)
   const ivaDebito = ventas.reduce((a, v) => a + (v.ivaDebito || 0), 0)
   const ivaCredito = importaciones.reduce((a, i) => a + (i.aduana?.ivaImp || 0), 0)
-  const rli = ingresos - cmv - comisiones - gastosTotal - honTotal
-  return { ingresos, cmv, comisiones, gastosTotal, honTotal, ivaDebito, ivaCredito, rli }
+  const rli = ingresos - cmv - comisiones - gastosTotal - gastosOpTotal - honTotal
+  return { ingresos, cmv, comisiones, gastosTotal, gastosOpTotal, honTotal, ivaDebito, ivaCredito, rli }
 }
 
 const calcBalance = (data) => {
@@ -50,6 +51,7 @@ const calcBalance = (data) => {
   const ingresosCobrados = ventas.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
   const egresosPagados = importaciones.reduce((a, i) => a + (i.totalCLP || 0), 0)
     + (data.gastos_manuales || []).reduce((a, g) => a + (g.monto || 0), 0)
+    + (data.gastos_operativos || []).reduce((a, g) => a + (g.monto || 0), 0)
     + (data.honorarios || []).reduce((a, h) => a + (h.monto || 0), 0)
     + (data.retiros_dueno || []).reduce((a, r) => a + (r.monto || 0), 0)
   const ivaPagado = (data.declaracionesF29 || []).filter(d => d.pagada).reduce((a, d) => a + (d.totalAPagar || 0), 0)
@@ -79,6 +81,7 @@ const runChecks = (data, currentYear) => {
   const regime = normalizarRegimen(data.regime)
   const eerr = calcEERR(data)
   const bal = calcBalance(data)
+  const ventasMes = data.ventas || []
 
   // 1. Balance cuadra
   const diff = Math.abs(bal.activos - bal.pasivos - bal.patrimonio)
@@ -88,15 +91,39 @@ const runChecks = (data, currentYear) => {
     detail: `Diferencia: ${formatCLP(diff)}`,
   })
 
-  // 2. IVA
+  // 2. IVA — compara contra F29 bloqueados (no solo pagados), mes a mes
   const f29s = data.declaracionesF29 || []
-  const ivaDeclarado = f29s.filter(d => d.pagada).reduce((a, d) => a + Math.max(0, d.ivaAPagar || 0), 0)
-  const ivaDiff = Math.abs((eerr.ivaDebito - eerr.ivaCredito) - ivaDeclarado)
-  const ivaOk = f29s.length === 0 ? (eerr.ivaDebito === 0 && eerr.ivaCredito === 0) : ivaDiff <= 1
+  const f29Bloqueados = f29s.filter(d => d.bloqueado)
+  const mesesConActividad = ventasMes
+    .map((m, i) => ({ mes: i + 1, tieneActividad: (m.ivaDebito || 0) > 0 || (m.ivaCredito || 0) > 0 }))
+    .filter(m => m.tieneActividad)
+  const mesesSinF29 = mesesConActividad.filter(m =>
+    !f29s.find(d => d.mes === m.mes && d.bloqueado)
+  )
+  const ivaDeclarado = f29Bloqueados.reduce((a, d) => a + Math.max(0, d.ivaAPagar || 0), 0)
+  const ivaEsperadoDecl = f29Bloqueados.reduce((a, d) => {
+    const vm = ventasMes[d.mes - 1] || {}
+    return a + (vm.ivaDebito || 0) - (vm.ivaCredito || 0)
+  }, 0)
+  const ivaDiff = Math.abs(ivaEsperadoDecl - ivaDeclarado)
+
+  let ivaStatus, ivaDetail
+  if (f29s.length === 0 && (eerr.ivaDebito > 0 || eerr.ivaCredito > 0)) {
+    ivaStatus = 'warn'; ivaDetail = 'Hay ventas/compras pero sin declaraciones F29'
+  } else if (mesesSinF29.length > 0) {
+    ivaStatus = 'warn'
+    ivaDetail = `${mesesSinF29.length} mes(es) con actividad sin F29 bloqueado: ${mesesSinF29.map(m => MESES[m.mes - 1]).join(', ')}`
+  } else if (f29Bloqueados.length === 0 && eerr.ivaDebito === 0 && eerr.ivaCredito === 0) {
+    ivaStatus = 'pass'; ivaDetail = 'Sin actividad IVA'
+  } else if (ivaDiff <= 1) {
+    ivaStatus = 'pass'; ivaDetail = 'IVA declarado coincide con ventas/compras'
+  } else {
+    ivaStatus = 'fail'; ivaDetail = `Diferencia: ${formatCLP(ivaDiff)}`
+  }
   checks.push({
     label: 'IVA: Débito - Crédito = Lo declarado en F29',
-    status: f29s.length === 0 && (eerr.ivaDebito > 0 || eerr.ivaCredito > 0) ? 'warn' : ivaOk ? 'pass' : 'fail',
-    detail: f29s.length === 0 ? 'Sin declaraciones F29' : `Diferencia: ${formatCLP(ivaDiff)}`,
+    status: ivaStatus,
+    detail: ivaDetail,
   })
 
   // 3. Stock coherente
@@ -145,15 +172,36 @@ const runChecks = (data, currentYear) => {
     detail: honorarios.length === 0 ? 'Sin honorarios registrados' : sinRetencion.length === 0 ? 'Todas con retención' : `${sinRetencion.length} sin retención`,
   })
 
-  // 8. PPM coherente
-  const ppmRate = tasaPPM(regime)
-  const ppmEsperado = Math.round(eerr.ingresos * ppmRate)
-  const ppmDeclarado = f29s.reduce((a, d) => a + (d.ppm || 0), 0)
+  // 8. PPM coherente — compara solo meses con F29 bloqueado
+  const ppmRate = tasaPPM(regime, 0, currentYear)
+  const ppmEsperado = f29Bloqueados.reduce((a, d) => {
+    const vm = ventasMes[d.mes - 1] || {}
+    return a + Math.round((vm.ingresos || 0) * ppmRate)
+  }, 0)
+  const ppmDeclarado = f29Bloqueados.reduce((a, d) => a + (d.ppm || 0), 0)
   const ppmDiff = Math.abs(ppmEsperado - ppmDeclarado)
+  const mesesConVentasSinF29 = ventasMes
+    .map((m, i) => ({ mes: i + 1, tiene: (m.ingresos || 0) > 0 }))
+    .filter(m => m.tiene && !f29s.find(d => d.mes === m.mes && d.bloqueado))
+
+  let ppmStatus, ppmDetail
+  if (f29Bloqueados.length === 0) {
+    ppmStatus = eerr.ingresos === 0 ? 'pass' : 'warn'
+    ppmDetail = eerr.ingresos === 0 ? 'Sin ventas ni declaraciones' : 'Sin F29 bloqueados para comparar'
+  } else if (mesesConVentasSinF29.length > 0) {
+    ppmStatus = 'warn'
+    ppmDetail = `PPM parcial: ${mesesConVentasSinF29.length} mes(es) con ventas sin F29. Declarado: ${formatCLP(ppmDeclarado)}`
+  } else if (ppmDiff <= 1) {
+    ppmStatus = 'pass'
+    ppmDetail = `PPM coincide: ${formatCLP(ppmDeclarado)}`
+  } else {
+    ppmStatus = 'warn'
+    ppmDetail = `Esperado: ${formatCLP(ppmEsperado)} / Declarado: ${formatCLP(ppmDeclarado)}`
+  }
   checks.push({
     label: 'PPM coherente: PPM acumulado matches ventas x tasa',
-    status: f29s.length === 0 ? (eerr.ingresos === 0 ? 'pass' : 'warn') : ppmDiff <= 1 ? 'pass' : 'warn',
-    detail: `Esperado: ${formatCLP(ppmEsperado)} / Declarado: ${formatCLP(ppmDeclarado)}`,
+    status: ppmStatus,
+    detail: ppmDetail,
   })
 
   // 9. Datos empresa completos
@@ -176,7 +224,7 @@ const runChecks = (data, currentYear) => {
 }
 
 // ══════════════════════════════════════════════════════════
-export default function Auditoria({ data, currentYear, allData, years, t, isDark }) {
+export default function Auditoria({ data, currentYear, allData, years, onDataChange, t, isDark }) {
   const tc = t || DARK
   const [tab, setTab] = useState(0)
 
@@ -191,6 +239,7 @@ export default function Auditoria({ data, currentYear, allData, years, t, isDark
     importaciones: (data.importaciones || []).length,
     productos: (data.productos || []).length,
     gastos: (data.gastos_manuales || []).length,
+    gastos_op: (data.gastos_operativos || []).length,
     honorarios: (data.honorarios || []).length,
     activos: (data.activos_fijos || []).length,
     f29: (data.declaracionesF29 || []).length,
@@ -200,10 +249,13 @@ export default function Auditoria({ data, currentYear, allData, years, t, isDark
   const dataBytes = useMemo(() => estimateBytes(data), [data])
   const dataKB = (dataBytes / 1024).toFixed(1)
 
+  const changelog = data.changelog || []
+
   const tabs = [
     { label: 'Verificación de Integridad', icon: ShieldCheck },
     { label: 'Resumen Anual', icon: FileText },
     { label: 'Estadísticas de Datos', icon: Database },
+    { label: 'Registro de Cambios', icon: ClipboardList },
   ]
 
   // KPI card
@@ -446,7 +498,8 @@ export default function Auditoria({ data, currentYear, allData, years, t, isDark
                 { label: 'Ventas', count: counts.ventas, color: '#60a5fa' },
                 { label: 'Importac.', count: counts.importaciones, color: '#34d399' },
                 { label: 'Productos', count: counts.productos, color: '#fbbf24' },
-                { label: 'Gastos', count: counts.gastos, color: '#f87171' },
+                { label: 'Gastos Man.', count: counts.gastos, color: '#f87171' },
+                { label: 'Gastos Op.', count: counts.gastos_op, color: '#fb923c' },
                 { label: 'Honorarios', count: counts.honorarios, color: '#a78bfa' },
                 { label: 'Activos F.', count: counts.activos, color: '#f97316' },
                 { label: 'F29', count: counts.f29, color: '#06b6d4' },
@@ -480,6 +533,55 @@ export default function Auditoria({ data, currentYear, allData, years, t, isDark
             {infoRow('Bytes', dataBytes.toLocaleString('de-DE'))}
             {infoRow('Total registros', totalRecords.toLocaleString('de-DE'))}
             {infoRow('Fecha estimada', new Date().toLocaleDateString('es-CL', { day: '2-digit', month: 'long', year: 'numeric' }), false)}
+          </div>
+        </div>
+      )}
+
+      {/* ═══ TAB 3: Registro de Cambios ═══ */}
+      {tab === 3 && (
+        <div>
+          <div style={{ background: tc.bgCard, border: `1px solid ${tc.border}`, borderRadius: 14, overflow: 'hidden' }}>
+            <div style={{ padding: '16px 22px', borderBottom: `1px solid ${tc.border}`, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <ClipboardList size={16} color={tc.accentText} />
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: tc.textPrimary }}>Bitácora de Operaciones</span>
+              <span style={{ marginLeft: 'auto', fontSize: 11, color: tc.textMuted }}>{changelog.length} entrada(s)</span>
+            </div>
+            {changelog.length === 0 ? (
+              <div style={{ padding: '32px 22px', textAlign: 'center' }}>
+                <Activity size={28} color={tc.textGhost} style={{ marginBottom: 10 }} />
+                <div style={{ fontSize: 13, color: tc.textFaint }}>Sin registros de cambios aún</div>
+                <div style={{ fontSize: 11, color: tc.textGhost, marginTop: 4 }}>Las operaciones (bloqueo F29, cambio de régimen, etc.) se registrarán aquí automáticamente.</div>
+              </div>
+            ) : (
+              [...changelog].reverse().map((entry, i) => {
+                const actionColors = {
+                  f29_locked: { color: '#3b82f6', label: 'Bloqueado' },
+                  f29_unlocked: { color: '#f59e0b', label: 'Desbloqueado' },
+                  f29_paid: { color: '#10b981', label: 'Pagado' },
+                  f29_unpaid: { color: '#f97316', label: 'Desmarcado' },
+                  regime_changed: { color: '#8b5cf6', label: 'Régimen' },
+                  data_import: { color: '#06b6d4', label: 'Datos' },
+                }
+                const ac = actionColors[entry.action] || { color: tc.textMuted, label: entry.action }
+                const fecha = new Date(entry.timestamp)
+                return (
+                  <div key={i} style={{
+                    display: 'grid', gridTemplateColumns: '110px 80px 1fr',
+                    gap: 12, alignItems: 'center', padding: '10px 22px',
+                    borderBottom: i < changelog.length - 1 ? `1px solid ${tc.borderFaint}` : 'none',
+                    background: i % 2 === 0 ? 'transparent' : tc.bgRow,
+                  }}>
+                    <span style={{ fontSize: 11, color: tc.textFaint, fontFamily: "'JetBrains Mono',monospace" }}>
+                      {fecha.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} {fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                    <span style={{ padding: '2px 8px', borderRadius: 5, fontSize: 10, fontWeight: 700, background: `${ac.color}18`, color: ac.color, textAlign: 'center' }}>
+                      {ac.label}
+                    </span>
+                    <span style={{ fontSize: 12, color: tc.textSecond }}>{entry.details}</span>
+                  </div>
+                )
+              })
+            )}
           </div>
         </div>
       )}

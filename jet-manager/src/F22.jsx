@@ -4,9 +4,9 @@ import {
   CheckCircle2, AlertCircle, Info, TrendingUp,
   DollarSign, User, Shield, X, Building2, Edit3, Save, BookOpen,
 } from 'lucide-react'
-import { MESES_FULL, formatCLP, normalizarRegimen, calcIDPC, tasaIDPC, tasaPPM, factorCreditoIDPC, labelRegimen, calcRAI, calcSAC, calcREX, calcArrastrePerdidas, calcIGC, TRAMOS_IGC_UTA } from './constants.js'
+import { MESES_FULL, formatCLP, normalizarRegimen, calcIDPC, tasaIDPC, tasaPPM, factorCreditoIDPC, labelRegimen, calcRAI, calcSAC, calcREX, calcArrastrePerdidas, calcIGC, TRAMOS_IGC_UTA, calcGastosOperativos } from './constants.js'
 import { DARK } from './theme.js'
-import { createJetPDF, addTableToPDF, addSIIGuide, downloadPDF } from './utils/pdfExport.js'
+import { createJetPDF, addTableToPDF, addSIIGuide, downloadPDF, finalizeAllPages } from './utils/pdfExport.js'
 
 // ─── AUDIT LEGAL ────────────────────────────────────────────────────
 // 14D8 Transparente: IDPC 0%, PPM rebajado (Ley 21.755)
@@ -68,7 +68,10 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
   const tc = t || DARK
   const regime = normalizarRegimen(data.regime)
 
-  const UTM_DIC = utmDic || UTM_DIC_2025
+  const UTM_DIC = utmDic || 0
+
+  // ── Badge de cobertura F29 ─────────────────────────────────────
+  const f29Bloqueados = (data.declaracionesF29 || []).filter(d => d.bloqueado).length
 
   // ── Calcular RLI desde datos del sistema ──────────────────────
   const calc = useMemo(() => {
@@ -87,8 +90,12 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
     const gastosManualesT = gastosManuales.reduce((a, g) => a + (g.monto || 0), 0)
     // Honorarios pagados = gasto deducible RLI (Art. 31 N°1 LIR — monto bruto)
     const gastosHonorarios = (data.honorarios || []).reduce((a, h) => a + (h.monto || 0), 0)
+    // Gastos operativos Art. 31 (solo deducibles para RLI)
+    const gastosOperativosT = calcGastosOperativos(data, { soloDeducibles: true })
 
-    const gastosOp = gastosFlete + gastosAduana + gastosOtrosImp + gastosManualesT + gastosHonorarios
+    // Nota: gastosFlete, gastosAduana y gastosOtrosImp son informativos —
+    // ya están incluidos en CMV vía costoCPP (costoUnitario = totalCLP/unidades)
+    const gastosOp = gastosManualesT + gastosHonorarios + gastosOperativosT
     const utilidadBruta = ingresosVentas - cmv
 
     // Ingreso diferido por cambio de régimen (Recuadro N°7)
@@ -149,7 +156,7 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
 
     return {
       ingresosVentas, comisiones, ivaDebitoAnual, cmv,
-      gastosFlete, gastosAduana, gastosOtrosImp, gastosManualesT,
+      gastosFlete, gastosAduana, gastosOtrosImp, gastosManualesT, gastosOperativosT,
       gastosOp, utilidadBruta, rli, idpc, ppmAnual, ppmCalc,
       rentaAtribuida, igcCalc, creditoIDPC, igcFinal,
       margenBruto: ingresosVentas > 0 ? (utilidadBruta / ingresosVentas * 100) : 0,
@@ -195,12 +202,11 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
       const ph = prevData.honorarios || []
       const prevIngresos = pv.reduce((a, v) => a + (v.ingresoNeto || 0), 0)
       const prevCMV = pv.reduce((a, v) => a + (v.costo || 0), 0)
-      const prevGastosFlete = pi.reduce((a, i) => a + (i.fleteCLP || 0), 0)
-      const prevGastosAduana = pi.reduce((a, i) => a + (i.aduanaCLP || 0), 0)
-      const prevGastosOtros = pi.reduce((a, i) => a + (i.otrosCLP || 0), 0)
+      // Flete/aduana/otros ya incluidos en CMV via costoCPP — no se suman como gastos
       const prevGastosManuales = pg.reduce((a, g) => a + (g.monto || 0), 0)
       const prevGastosHonorarios = ph.reduce((a, h) => a + (h.monto || 0), 0)
-      const prevRLI = prevIngresos - prevCMV - prevGastosFlete - prevGastosAduana - prevGastosOtros - prevGastosManuales - prevGastosHonorarios
+      const prevGastosOperativos = calcGastosOperativos(prevData, { soloDeducibles: true })
+      const prevRLI = prevIngresos - prevCMV - prevGastosManuales - prevGastosHonorarios - prevGastosOperativos
       const prevIDPC = calcIDPC(prevData.regime, prevRLI, currentYear - 1)
       const prevRetiros = (prevData.retiros_dueno || []).reduce((a, r) => a + (r.monto || 0), 0)
 
@@ -388,20 +394,40 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
       ...stepsPersonal,
     ], y)
 
+    finalizeAllPages(doc)
     downloadPDF(doc, `F22-AT${currentYear + 1}.pdf`)
   }
 
   return (
     <div>
+      {/* Alerta UTM no disponible */}
+      {!UTM_DIC && (
+        <div style={{ background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 10, padding: '10px 16px', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+          <AlertCircle size={13} color="#fbbf24" />
+          <span style={{ fontSize: 12.5, color: isDark ? '#fbbf24' : '#92400e' }}>
+            <strong>UTM no disponible</strong> — Los cálculos de IGC y tramos requieren la UTM de diciembre. Verifica tu conexión a Internet o espera a que se carguen los indicadores económicos.
+          </span>
+        </div>
+      )}
+
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 }}>
         <div>
           <h1 style={{ fontSize: 21, fontWeight: 800, color: tc.textPrimary, letterSpacing: -0.5, marginBottom: 4 }}>
             Formulario 22 — Declaración Renta Anual
           </h1>
-          <p style={{ fontSize: 12.5, color: tc.textFaint }}>
-            AT {currentYear + 1} (Año comercial {currentYear}) · Plazo: 30 de abril {currentYear + 1} · {labelRegimen(regime)}
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
+            <p style={{ fontSize: 12.5, color: tc.textFaint, margin: 0 }}>
+              AT {currentYear + 1} (Año comercial {currentYear}) · Plazo: 30 de abril {currentYear + 1} · {labelRegimen(regime)}
+            </p>
+            <span style={{
+              padding: '2px 10px', borderRadius: 6, fontSize: 10, fontWeight: 700,
+              background: f29Bloqueados === 12 ? 'rgba(16,185,129,0.1)' : f29Bloqueados > 0 ? 'rgba(245,158,11,0.1)' : 'rgba(6,182,212,0.1)',
+              color: f29Bloqueados === 12 ? '#10b981' : f29Bloqueados > 0 ? '#f59e0b' : '#06b6d4',
+            }}>
+              {f29Bloqueados === 12 ? 'Basado en declaraciones oficiales' : f29Bloqueados > 0 ? `Estimación parcial: ${f29Bloqueados}/12 meses con F29` : 'Estimación del sistema'}
+            </span>
+          </div>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <button onClick={exportarPDF} style={{
@@ -491,11 +517,14 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
               <Fila label="UTILIDAD BRUTA" value={calc.utilidadBruta} subtotal t={tc} isDark={isDark} />
               {calc.gastosOp > 0 && <>
                 <Fila label="GASTOS DEDUCIBLES" value={calc.gastosOp} subtotal negativa t={tc} isDark={isDark} />
-                {calc.gastosFlete  > 0 && <Fila label="Flete / envío" value={calc.gastosFlete}   indent={1} negativa t={tc} isDark={isDark} />}
-                {calc.gastosAduana > 0 && <Fila label="Aduana / IVA importación" value={calc.gastosAduana} indent={1} negativa t={tc} isDark={isDark} />}
-                {calc.gastosOtrosImp > 0 && <Fila label="Otros gastos importación" value={calc.gastosOtrosImp} indent={1} negativa t={tc} isDark={isDark} />}
-                {calc.gastosManualesT > 0 && <Fila label="Gastos operacionales (arriendo, etc.)" value={calc.gastosManualesT} indent={1} negativa t={tc} isDark={isDark} />}
+                {calc.gastosManualesT > 0 && <Fila label="Gastos manuales (legacy)" value={calc.gastosManualesT} indent={1} negativa t={tc} isDark={isDark} />}
+                {calc.gastosOperativosT > 0 && <Fila label="Gastos operativos (Art. 31)" value={calc.gastosOperativosT} indent={1} negativa t={tc} isDark={isDark} />}
               </>}
+              {(calc.gastosFlete > 0 || calc.gastosAduana > 0 || calc.gastosOtrosImp > 0) && (
+                <div style={{ fontSize: 10, color: tc.textGhost, padding: '2px 0 4px 16px', fontStyle: 'italic' }}>
+                  Costos de importación (flete {formatCLP(calc.gastosFlete)}, aduana {formatCLP(calc.gastosAduana)}, otros {formatCLP(calc.gastosOtrosImp)}) ya incluidos en CMV vía CPP
+                </div>
+              )}
               {calc.cuotaAnualIngDif > 0 && (
                 <Fila label="+ Cuota ingreso diferido (Rec. N°7)" value={calc.cuotaAnualIngDif} subtotal highlight="#f59e0b" t={tc} isDark={isDark} />
               )}

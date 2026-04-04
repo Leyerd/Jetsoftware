@@ -17,6 +17,7 @@ import {
   factorCreditoIDPC,
   recalcVentasMensuales,
   formatCLP,
+  calcGastosOperativos,
 } from '../constants.js'
 
 // ─── calcIDPC ───────────────────────────────────────────────────────
@@ -424,4 +425,58 @@ describe('formatCLP', () => {
   it('Cero', () => expect(formatCLP(0)).toBe('$0'))
   it('NaN → $0', () => expect(formatCLP(NaN)).toBe('$0'))
   it('undefined → $0', () => expect(formatCLP(undefined)).toBe('$0'))
+})
+
+// ─── calcGastosOperativos ───────────────────────────────────────────
+describe('calcGastosOperativos — Helper gastos operativos Art. 31', () => {
+  it('retorna 0 con data vacía', () => {
+    expect(calcGastosOperativos({})).toBe(0)
+  })
+
+  it('retorna 0 con array vacío', () => {
+    expect(calcGastosOperativos({ gastos_operativos: [] })).toBe(0)
+  })
+
+  it('suma todos los gastos cuando soloDeducibles=false', () => {
+    const data = {
+      gastos_operativos: [
+        { id: 1, monto: 100000, deducible: true },
+        { id: 2, monto: 50000, deducible: false },
+        { id: 3, monto: 75000, deducible: true },
+      ],
+    }
+    expect(calcGastosOperativos(data)).toBe(225000)
+  })
+
+  it('solo suma deducibles cuando soloDeducibles=true', () => {
+    const data = {
+      gastos_operativos: [
+        { id: 1, monto: 100000, deducible: true },
+        { id: 2, monto: 50000, deducible: false },
+        { id: 3, monto: 75000, deducible: true },
+      ],
+    }
+    expect(calcGastosOperativos(data, { soloDeducibles: true })).toBe(175000)
+  })
+
+  it('trata deducible=undefined como deducible (default)', () => {
+    const data = {
+      gastos_operativos: [
+        { id: 1, monto: 100000 },
+        { id: 2, monto: 50000, deducible: false },
+      ],
+    }
+    expect(calcGastosOperativos(data, { soloDeducibles: true })).toBe(100000)
+  })
+
+  it('ignora montos undefined/null', () => {
+    const data = {
+      gastos_operativos: [
+        { id: 1, monto: undefined },
+        { id: 2, monto: null },
+        { id: 3, monto: 50000 },
+      ],
+    }
+    expect(calcGastosOperativos(data)).toBe(50000)
+  })
 })

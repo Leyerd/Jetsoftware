@@ -3,33 +3,49 @@ import {
   LayoutDashboard, Package, Ship, ShoppingCart, BookOpen,
   FileText, TrendingUp, Wallet, Settings, Bell,
   ChevronDown, ChevronUp, X, Globe, Layers, Sun, Moon,
-  Plus, RefreshCw, User, Users, Calendar,
+  Plus, RefreshCw, User, Users, Calendar, Receipt,
 } from 'lucide-react'
 import { storage } from './storage.js'
 import { saveCurrencyRate } from './utils/currencyHistory.js'
-import { NAV, makeSampleData, recalcVentasMensuales, normalizarRegimen, labelRegimen, REGIMENES, tasaPPM, tasaIDPC } from './constants.js'
+import { NAV, MESES_FULL, makeSampleData, recalcVentasMensuales, normalizarRegimen, labelRegimen, REGIMENES, tasaPPM, tasaIDPC, carryOverYear } from './constants.js'
+import { performAutoBackup, startAutoBackup, stopAutoBackup } from './services/autoBackup.js'
+import { performCloudBackup, startCloudBackup, stopCloudBackup, isConnected as gdriveIsConnected } from './services/googleDriveBackup.js'
 import { DARK, LIGHT } from './theme.js'
-import Dashboard from './Dashboard.jsx'
-import Inventario from './Inventario.jsx'
-import Importaciones from './Importaciones.jsx'
-import Ventas from './Ventas.jsx'
-import Libros from './Libros.jsx'
-import Contabilidad from './Contabilidad.jsx'
-import F29 from './F29.jsx'
-import F22 from './F22.jsx'
-import Rentabilidad from './Rentabilidad.jsx'
-import Honorarios from './Honorarios.jsx'
-import Calendario from './Calendario.jsx'
-import Finanzas from './Finanzas.jsx'
-import Proyecciones from './Proyecciones.jsx'
-import DeclaracionesJuradas from './DeclaracionesJuradas.jsx'
-import ActivosFijos from './ActivosFijos.jsx'
-import PlanCuentas from './PlanCuentas.jsx'
-import Auditoria from './Auditoria.jsx'
-import Configuracion from './Configuracion.jsx'
+// ── Code splitting: carga diferida de módulos (reduce bundle inicial) ──
+const Dashboard          = React.lazy(() => import('./Dashboard.jsx'))
+const Inventario         = React.lazy(() => import('./Inventario.jsx'))
+const Importaciones      = React.lazy(() => import('./Importaciones.jsx'))
+const Ventas             = React.lazy(() => import('./Ventas.jsx'))
+const Libros             = React.lazy(() => import('./Libros.jsx'))
+const Contabilidad       = React.lazy(() => import('./Contabilidad.jsx'))
+const F29                = React.lazy(() => import('./F29.jsx'))
+const F22                = React.lazy(() => import('./F22.jsx'))
+const Rentabilidad       = React.lazy(() => import('./Rentabilidad.jsx'))
+const Honorarios         = React.lazy(() => import('./Honorarios.jsx'))
+const Calendario         = React.lazy(() => import('./Calendario.jsx'))
+const Finanzas           = React.lazy(() => import('./Finanzas.jsx'))
+const Proyecciones       = React.lazy(() => import('./Proyecciones.jsx'))
+const DeclaracionesJuradas = React.lazy(() => import('./DeclaracionesJuradas.jsx'))
+const ActivosFijos       = React.lazy(() => import('./ActivosFijos.jsx'))
+const PlanCuentas        = React.lazy(() => import('./PlanCuentas.jsx'))
+const Auditoria          = React.lazy(() => import('./Auditoria.jsx'))
+const Configuracion      = React.lazy(() => import('./Configuracion.jsx'))
+const GastosOperativos   = React.lazy(() => import('./GastosOperativos.jsx'))
 import ModulePlaceholder from './ModulePlaceholder.jsx'
 
 const SCHEMA_VERSION = 2 // Increment when data structure changes
+
+function LazyFallback({ t }) {
+  const tc = t || DARK
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 300, color: tc.textFaint, fontSize: 13 }}>
+      <div style={{ textAlign: 'center' }}>
+        <div style={{ width: 28, height: 28, border: `3px solid ${tc.border}`, borderTopColor: '#3b82f6', borderRadius: '50%', animation: 'lazySpin 0.8s linear infinite', margin: '0 auto 12px' }} />
+        Cargando...
+      </div>
+    </div>
+  )
+}
 
 class ModuleErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { error: null } }
@@ -57,7 +73,7 @@ export const useTheme = () => useContext(ThemeCtx)
 
 const ICON_MAP = {
   LayoutDashboard, Package, Ship, ShoppingCart, BookOpen,
-  FileText, TrendingUp, Wallet, Settings, Layers, User, Users, Calendar,
+  FileText, TrendingUp, Wallet, Settings, Layers, User, Users, Calendar, Receipt,
 }
 
 async function fetchIndicador(codigo) {
@@ -101,7 +117,18 @@ export default function App() {
   const [ufRate, setUfRate]       = useState(null)
   const [indicLoading, setIndicLoading] = useState(false)
 
+  const [saveError, setSaveError] = useState(null)
+
   const t = isDark ? DARK : LIGHT
+
+  // Storage error listener
+  useEffect(() => {
+    return storage.onError(({ error, context }) => {
+      console.error('[Jet Manager] Storage error:', context, error)
+      setSaveError(context || error?.message || 'Error al guardar')
+      setTimeout(() => setSaveError(null), 6000)
+    })
+  }, [])
 
   useEffect(() => {
     try {
@@ -144,6 +171,41 @@ export default function App() {
   }, [])
 
   useEffect(() => { recargarIndicadores() }, [])
+
+  // ── Auto-backup timers ────────────────────────────────────────
+  useEffect(() => {
+    try {
+      const raw = storage.get('jet_autobackup_config')
+      if (!raw?.value) return
+      const cfg = JSON.parse(raw.value)
+
+      // Local auto-backup
+      if (cfg.local?.enabled && cfg.local.intervalHours > 0) {
+        startAutoBackup(cfg.local.intervalHours, async () => {
+          try {
+            await performAutoBackup({ allData, years, currentYear, maxBackups: cfg.local.maxBackups || 10 })
+            const now = new Date().toISOString()
+            cfg.local.lastBackup = now
+            storage.set('jet_autobackup_config', JSON.stringify(cfg))
+          } catch { /* silent */ }
+        })
+      }
+
+      // Cloud auto-backup
+      if (cfg.cloud?.enabled && cfg.cloud.intervalHours > 0 && gdriveIsConnected()) {
+        startCloudBackup(cfg.cloud.intervalHours, async () => {
+          try {
+            await performCloudBackup({ allData, years, currentYear, maxBackups: cfg.cloud.maxBackups || 10 })
+            const now = new Date().toISOString()
+            cfg.cloud.lastBackup = now
+            storage.set('jet_autobackup_config', JSON.stringify(cfg))
+          } catch { /* silent */ }
+        })
+      }
+    } catch { /* silent */ }
+
+    return () => { stopAutoBackup(); stopCloudBackup() }
+  }, [allData, years, currentYear])
 
   const recargarIndicadores = async () => {
     setUsdLoading(true)
@@ -208,12 +270,10 @@ export default function App() {
     const y = parseInt(newYear)
     if (!y || y < 2020 || y > 2040) { setYearErr('Año válido entre 2020 y 2040'); return }
     if (years.includes(y)) { setYearErr('Ese año ya existe'); return }
-    const empty = {
-      year: y, regime: '14d8',
-      ventas: Array.from({ length: 12 }, (_, i) => ({ mes: i + 1, ingresos: 0, egresos: 0, ivaDebito: 0, ivaCredito: 0, utilidad: 0, ppm: 0 })),
-      productos: [], importaciones: [], transacciones: [],
-      activos_fijos: [],
-    }
+    // Arrastrar datos del año anterior si existe
+    const prevYear = years.filter(yr => yr < y).sort((a, b) => b - a)[0]
+    const prevData = prevYear ? allData[prevYear] : null
+    const empty = carryOverYear(prevData, y)
     const nYears = [...years, y].sort((a, b) => a - b)
     try {
       storage.set(`jet_data_${y}`, JSON.stringify(empty))
@@ -257,6 +317,7 @@ export default function App() {
         declaracionesF29:  [],
         transacciones:     [],
         activos_fijos:     [],
+        changelog:         [],
       }
       setAllData(p => ({ ...p, [year]: fresh }))
       try { storage.set(`jet_data_${year}`, JSON.stringify(fresh)) } catch { }
@@ -273,16 +334,59 @@ export default function App() {
     }
   }
 
+  // ── Changelog: detecta cambios y agrega entradas ─────────────
+  const withChangelog = (prevData, newData) => {
+    const entries = []
+    const ts = new Date().toISOString()
+    const prevF29 = prevData.declaracionesF29 || []
+    const newF29 = newData.declaracionesF29 || []
+
+    newF29.forEach(d => {
+      const prev = prevF29.find(p => p.mes === d.mes && p.año === d.año)
+      const mesLabel = MESES_FULL[(d.mes || 1) - 1]
+      if (d.bloqueado && (!prev || !prev.bloqueado)) {
+        entries.push({ timestamp: ts, action: 'f29_locked', module: 'F29', details: `${mesLabel} ${d.año} bloqueado` })
+      }
+      if (!d.bloqueado && prev?.bloqueado) {
+        entries.push({ timestamp: ts, action: 'f29_unlocked', module: 'F29', details: `${mesLabel} ${d.año} desbloqueado` })
+      }
+      if (d.pagada && prev && !prev.pagada) {
+        entries.push({ timestamp: ts, action: 'f29_paid', module: 'F29', details: `${mesLabel} ${d.año} marcado como pagado` })
+      }
+      if (!d.pagada && prev?.pagada) {
+        entries.push({ timestamp: ts, action: 'f29_unpaid', module: 'F29', details: `${mesLabel} ${d.año} desmarcado como pagado` })
+      }
+    })
+
+    if (newData.regime && prevData.regime && newData.regime !== prevData.regime) {
+      entries.push({ timestamp: ts, action: 'regime_changed', module: 'Config', details: `${labelRegimen(prevData.regime)} → ${labelRegimen(newData.regime)}` })
+    }
+
+    const prevProd = (prevData.productos || []).length
+    const newProd = (newData.productos || []).length
+    const prevImp = (prevData.importaciones || []).length
+    const newImp = (newData.importaciones || []).length
+    if (Math.abs(newProd - prevProd) > 5 || Math.abs(newImp - prevImp) > 5) {
+      entries.push({ timestamp: ts, action: 'data_import', module: 'Datos', details: `Productos: ${prevProd}→${newProd}, Importaciones: ${prevImp}→${newImp}` })
+    }
+
+    if (entries.length === 0) return newData
+    const changelog = [...(newData.changelog || []), ...entries].slice(-500)
+    return { ...newData, changelog }
+  }
+
   const handleDataChange = (newData) => {
+    const prevData = allData[currentYear] || {}
+    const withLog = withChangelog(prevData, newData)
     const ventasRecalc = recalcVentasMensuales(
-      newData.ventas_reg     || [],
-      newData.importaciones  || [],
-      newData.regime         || '14d8',
-      newData.gastos_manuales || [],
-      newData.honorarios      || [],
+      withLog.ventas_reg     || [],
+      withLog.importaciones  || [],
+      withLog.regime         || '14d8',
+      withLog.gastos_manuales || [],
+      withLog.honorarios      || [],
       currentYear
     )
-    const finalData = { ...newData, ventas: ventasRecalc }
+    const finalData = { ...withLog, ventas: ventasRecalc }
     setAllData(p => ({ ...p, [currentYear]: finalData }))
     try { storage.set(`jet_data_${currentYear}`, JSON.stringify(finalData)) } catch { }
   }
@@ -528,7 +632,20 @@ export default function App() {
             </div>
           </header>
 
+          {/* Save error banner */}
+          {saveError && (
+            <div style={{ padding: '8px 20px', background: isDark ? 'rgba(239,68,68,0.12)' : '#fef2f2', borderBottom: `1px solid rgba(239,68,68,0.3)`, display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+              <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444', flexShrink: 0 }} />
+              <span style={{ color: '#f87171', fontWeight: 600 }}>Error al guardar:</span>
+              <span style={{ color: isDark ? '#fca5a5' : '#dc2626', flex: 1 }}>{saveError}</span>
+              <button onClick={() => setSaveError(null)} style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 16, padding: '0 4px' }}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
           <main style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', background: t.bg }}>
+           <React.Suspense fallback={<LazyFallback t={t} />}>
            <ModuleErrorBoundary key={mod + '-' + currentYear} t={t}>
             {mod === 'dashboard'     && <Dashboard     data={data} currentYear={currentYear} allData={allData} years={years} t={t} isDark={isDark} usdRate={usdRate} />}
             {mod === 'inventario'    && <Inventario    data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
@@ -545,12 +662,14 @@ export default function App() {
             {mod === 'finanzas'      && <Finanzas data={data} currentYear={currentYear} utmDic={utmRate} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'proyecciones'  && <Proyecciones data={data} currentYear={currentYear} allData={allData} years={years} utmDic={utmRate} t={t} isDark={isDark} />}
             {mod === 'dj'            && <DeclaracionesJuradas data={data} currentYear={currentYear} t={t} isDark={isDark} />}
+            {mod === 'gastos_op'    && <GastosOperativos data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'activos_fijos' && <ActivosFijos data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'plan_cuentas' && <PlanCuentas data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
-            {mod === 'auditoria'    && <Auditoria data={data} currentYear={currentYear} allData={allData} years={years} t={t} isDark={isDark} />}
+            {mod === 'auditoria'    && <Auditoria data={data} currentYear={currentYear} allData={allData} years={years} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'configuracion' && <Configuracion data={data} currentYear={currentYear} allData={allData} years={years} onDataChange={handleDataChange} onConfigChange={handleConfigChange} utmRate={utmRate} t={t} isDark={isDark} />}
-            {!['dashboard','inventario','importaciones','ventas','libros','contabilidad','f29','f22','igc_dueño','rentabilidad','honorarios','calendario','finanzas','proyecciones','dj','activos_fijos','plan_cuentas','auditoria','configuracion'].includes(mod) && <ModulePlaceholder modId={mod} t={t} isDark={isDark} />}
+            {!['dashboard','inventario','importaciones','ventas','libros','contabilidad','f29','f22','igc_dueño','rentabilidad','honorarios','calendario','finanzas','proyecciones','dj','gastos_op','activos_fijos','plan_cuentas','auditoria','configuracion'].includes(mod) && <ModulePlaceholder modId={mod} t={t} isDark={isDark} />}
            </ModuleErrorBoundary>
+           </React.Suspense>
           </main>
         </div>
 

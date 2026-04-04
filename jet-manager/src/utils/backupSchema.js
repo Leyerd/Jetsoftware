@@ -1,7 +1,10 @@
 // ══════════════════════════════════════════════════════════════════════
 // VALIDACIÓN DE SCHEMA DE RESPALDO — Jet Manager
 // Valida la estructura del JSON importado antes de sobreescribir datos
+// Incluye sanitización XSS para strings importados
 // ══════════════════════════════════════════════════════════════════════
+
+import { sanitizeObject } from './validation.js'
 
 const REGIMES_VALIDOS = ['14d8', '14d3', '14a', 'transparente', 'general']
 
@@ -69,6 +72,15 @@ export const validateBackupSchema = (json) => {
   }
 
   return { valid: errors.length === 0, errors }
+}
+
+// Sanitiza todo el backup importado contra XSS antes de guardarlo
+export const sanitizeBackup = (json) => {
+  if (!json || typeof json !== 'object') return json
+  return {
+    ...json,
+    data: json.data ? sanitizeObject(json.data) : json.data,
+  }
 }
 
 export const summarizeBackup = (json) => {
