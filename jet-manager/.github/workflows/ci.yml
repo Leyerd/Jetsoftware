@@ -2,33 +2,54 @@ name: CI — Lint, Test & Build
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, develop]
   pull_request:
     branches: [main, master]
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [18, 20]
 
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
+      - name: Lint (ESLint)
+        run: npx eslint src/ --ext .js,.jsx --max-warnings 0
+        continue-on-error: true
+
       - name: Run tests
         run: npx vitest run --reporter=verbose
+
+      - name: Run tests with coverage
+        if: matrix.node-version == 20
+        run: npx vitest run --coverage --reporter=verbose
+        continue-on-error: true
 
       - name: Build production
         run: npm run build
 
+      - name: Upload coverage report
+        if: matrix.node-version == 20
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage/
+          retention-days: 14
+        continue-on-error: true
+
       - name: Upload build artifacts
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && matrix.node-version == 20
         uses: actions/upload-artifact@v4
         with:
           name: dist

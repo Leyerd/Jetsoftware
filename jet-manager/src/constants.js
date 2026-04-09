@@ -1,3 +1,5 @@
+import { getParam } from './tax/taxParams.js'
+
 export const MESES = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic']
 export const MESES_FULL = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
@@ -10,8 +12,9 @@ export const formatCLP = (n) => {
 export const pct = (n) => `${n >= 0 ? '+' : ''}${Number(n).toFixed(1)}%`
 
 // ══════════════════════════════════════════════════════════════════════
-// TASAS TRIBUTARIAS — AUDITADAS MARZO 2026
+// TASAS TRIBUTARIAS — Motor versionado via tax/taxParams.js
 // Fuentes: Circular N°53 SII, Ley 21.210, Ley 21.755, Art. 14 LIR
+// Para agregar un nuevo año: solo editar src/tax/taxParams.js
 // ══════════════════════════════════════════════════════════════════════
 
 // Regímenes disponibles:
@@ -37,60 +40,38 @@ export const normalizarRegimen = (r) => {
 }
 
 // ─── TASA IDPC (Impuesto de Primera Categoría) ─────────────────────
-// 14D8: exento (0%)
-// 14D3: 12,5% AT2026-2027 (Ley 21.755 + Circular N°53), 15% AT2028, 25% definitiva (Ley 21.210)
-// 14A:  27% (Art. 14A LIR)
+// Tasas resueltas desde tax/taxParams.js por año y regimen
 export const calcIDPC = (regime, rli, año = new Date().getFullYear()) => {
-  const r = normalizarRegimen(regime)
-  if (r === '14d8') return 0
-  if (r === '14d3') {
-    const tasa = año <= 2027 ? 0.125 : año === 2028 ? 0.15 : 0.25
-    return Math.round(Math.max(0, rli) * tasa)
-  }
-  if (r === '14a')  return Math.round(Math.max(0, rli) * 0.27)
-  return 0
+  const tasa = tasaIDPC(regime, año)
+  return Math.round(Math.max(0, rli) * tasa)
 }
 
 export const tasaIDPC = (regime, año = new Date().getFullYear()) => {
   const r = normalizarRegimen(regime)
-  if (r === '14d8') return 0
-  if (r === '14d3') return año <= 2027 ? 0.125 : año === 2028 ? 0.15 : 0.25
-  if (r === '14a')  return 0.27
+  if (r === '14d8') return getParam(año, 'idpc_14d8')
+  if (r === '14d3') return getParam(año, 'idpc_14d3')
+  if (r === '14a')  return getParam(año, 'idpc_14a')
   return 0
 }
 
 // ─── FACTOR DE CRÉDITO IDPC para el dueño ─────────────────────────
-// 14D3 AT2026-2027: factor = tasa / (1 - tasa) = 0,125/0,875 = 0,142857
-// 14A:  crédito = IDPC × 65% (Art. 56 N°3 LIR — semi-integrado)
+// 14D3: factor = tasa / (1 - tasa) — 100% integrado
+// 14A:  crédito parcial (Art. 56 N°3 LIR — semi-integrado)
 export const factorCreditoIDPC = (regime, año = new Date().getFullYear()) => {
   const r = normalizarRegimen(regime)
   if (r === '14d8') return 0
   if (r === '14d3') {
     const t = tasaIDPC('14d3', año)
-    return t / (1 - t)  // 0,142857 para 12,5%
+    return t / (1 - t)
   }
-  if (r === '14a')  return 0.65  // crédito parcial semi-integrado
+  if (r === '14a')  return getParam(año, 'credito_14a')
   return 0
 }
 
 // ─── TASA PPM (Pago Provisional Mensual) ──────────────────────────
-// Circular N°53 SII + Ley 21.755 + Art. 84 a) LIR
-//
-// ⚠ IMPORTANTE: 14D8 y 14D3 tienen tasas DISTINTAS.
-//   La rebaja transitoria de Ley 21.755 aplica SOLO al N°3 letra D (14D3),
-//   NO al N°8 (14D8), porque 14D8 no paga IDPC.
-//
-// 14D8 Transparente — tasas PERMANENTES (Art. 84 a) LIR, SII "Tipos de Regímenes"):
-//   0,2% (≤50.000 UF ingresos anuales) / 0,5% (>50.000 UF)
-//
-// 14D3 ProPyme General — con rebaja transitoria (Ley 21.755 / Circular N°53):
-//   AC 2025-2027 (rebajadas): 0,125% (≤50.000 UF) / 0,25% (>50.000 UF)
-//   AC 2028+    (permanentes): 0,25%  (≤50.000 UF) / 0,50% (>50.000 UF)
-//
-// 14A Semi-Integrado — tasa referencial:
-//   1,5% como estimación base (Art. 84 a) LIR).
-//   En la práctica, el SII puede determinar una tasa distinta basada en
-//   la relación IDPC/ingresos brutos del año anterior (Art. 84 a) inc. 2).
+// Tasas resueltas desde tax/taxParams.js por año, regimen y tramo de ingresos.
+// 14D8 y 14D3 tienen tasas DISTINTAS (Circ. N°53 SII + Ley 21.755 + Art. 84a LIR).
+// 14A: tasa referencial 1,5% (variable por determinacion SII).
 export const calcPPM = (regime, ingresosMes = 0, ingresosAnualesUF = 0, year = new Date().getFullYear()) => {
   const tasa = tasaPPM(regime, ingresosAnualesUF, year)
   return Math.round(ingresosMes * tasa)
@@ -99,22 +80,20 @@ export const calcPPM = (regime, ingresosMes = 0, ingresosAnualesUF = 0, year = n
 export const tasaPPM = (regime, ingresosAnualesUF = 0, year = new Date().getFullYear()) => {
   const r = normalizarRegimen(regime)
 
-  // 14D8 Transparente: tasas permanentes — SIN rebaja transitoria
   if (r === '14d8') {
-    return ingresosAnualesUF > 50000 ? 0.005 : 0.002
+    return ingresosAnualesUF > 50000
+      ? getParam(year, 'ppm_14d8_high')
+      : getParam(year, 'ppm_14d8_low')
   }
 
-  // 14D3 ProPyme General: rebaja transitoria Ley 21.755 (AC 2025-2027)
   if (r === '14d3') {
-    if (year >= 2025 && year <= 2027) {
-      return ingresosAnualesUF > 50000 ? 0.0025 : 0.00125
-    }
-    // AC 2028+: tasas permanentes Art. 84 a) LIR
-    return ingresosAnualesUF > 50000 ? 0.005 : 0.0025
+    return ingresosAnualesUF > 50000
+      ? getParam(year, 'ppm_14d3_high')
+      : getParam(year, 'ppm_14d3_low')
   }
 
-  // 14A Semi-Integrado: 1,5% referencial (variable por determinación SII)
-  return 0.015
+  // 14A Semi-Integrado
+  return getParam(year, 'ppm_14a')
 }
 
 // ─── RAI (Registro de Rentas Afectas a Impuestos) ───────────────
@@ -157,14 +136,9 @@ export const calcREX = (regime, retiros, retiroAfecto, rexApertura = 0, incremen
 }
 
 // ─── TASA RETENCIÓN HONORARIOS (Ley 21.133) ────────────────────────
-// Tasa progresiva de retención para boletas de honorarios (Segunda Categoría)
-// 2024: 13,75% · 2025: 14,5% · 2026: 15,25% · 2027: 16% · 2028+: 17%
+// Tasa progresiva resuelta desde tax/taxParams.js
 export const tasaRetencionHonorarios = (año = new Date().getFullYear()) => {
-  if (año <= 2024) return 0.1375
-  if (año === 2025) return 0.145
-  if (año === 2026) return 0.1525
-  if (año === 2027) return 0.16
-  return 0.17  // 2028+ definitiva
+  return getParam(año, 'retencion_honorarios')
 }
 
 // ─── CPP (Costo Promedio Ponderado) — Art. 30 LIR ──────────────────
@@ -251,7 +225,7 @@ export const recalcVentasMensuales = (ventas_reg = [], importaciones = [], regim
     const mesIdx = new Date(v.fecha + 'T12:00:00').getMonth()
     if (mesIdx >= 0 && mesIdx < 12) {
       const m = meses[mesIdx]
-      const neto = v.ingresoNeto || 0
+      const neto = v.neto || Math.round((v.total || 0) * 100 / 119)
       const iva  = v.ivaDebito   || 0
       m.ingresos  += neto
       m.ivaDebito += iva
@@ -287,8 +261,7 @@ export const recalcVentasMensuales = (ventas_reg = [], importaciones = [], regim
       const ivaImp = imp.aduana?.ivaImp || 0
 
       if (imp.sinDIN) {
-        // sinDIN: IVA no recuperable → gasto deducible (se suma a egresos)
-        m.egresos += ivaImp
+        // sinDIN: IVA no recuperable — already included in totalCLP, no credit
       } else {
         // Con DIN: IVA crédito fiscal recuperable
         m.ivaCredImportaciones += ivaImp
@@ -406,10 +379,16 @@ export const makeSampleData = (year) => {
   return {
     year,
     regime: '14d8',
+    empresa: {},
     ventas,
     productos,
     importaciones,
     ventas_reg,
+    gastos_manuales: [],
+    gastos_operativos: [],
+    honorarios: [],
+    retiros_dueno: [],
+    declaracionesF29: [],
     transacciones: [],
     activos_fijos: [],
     perdida_acumulada: 0,
@@ -426,6 +405,7 @@ export const NAV = [
   { id: 'contabilidad',   label: 'Cont. General',       icon: 'Layers',          group: 'Contabilidad' },
   { id: 'f29',            label: 'Form. 29 — IVA',      icon: 'FileText',        group: 'Tributario' },
   { id: 'honorarios',     label: 'Honorarios',           icon: 'Users',           group: 'Tributario' },
+  { id: 'retiros',        label: 'Retiros Dueño',        icon: 'Wallet',          group: 'Tributario' },
   { id: 'calendario',     label: 'Calendario',          icon: 'Calendar',        group: 'Tributario' },
   { id: 'f22',            label: 'Form. 22 — Renta',    icon: 'FileText',        group: 'Tributario' },
   { id: 'igc_dueño',      label: 'IGC — Dueño EIRL',   icon: 'User',            group: 'Tributario' },
@@ -511,6 +491,11 @@ export const MOD_INFO = {
     label: 'Gastos Operativos',
     desc: 'Registro de gastos deducibles según Art. 31 LIR para el cálculo correcto del RLI.',
     features: ['Categorías: arriendo, servicios, transporte, insumos, marketing', 'Clasificación deducible/no deducible', 'Integración con F22 línea 107', 'Resumen mensual y anual'],
+  },
+  retiros: {
+    label: 'Retiros del Dueño',
+    desc: 'Registro de retiros efectivos del dueño de la EIRL, base del IGC para regímenes 14D3/14A.',
+    features: ['Registro con fecha, monto y descripción', 'KPIs y resumen por mes', 'Impacto en RAI/SAC/REX para 14D3/14A', 'Informativo para 14D8 Transparente'],
   },
 }
 

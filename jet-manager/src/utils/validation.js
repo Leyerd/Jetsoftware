@@ -170,6 +170,39 @@ export const sanitizeObject = (obj) => {
   return obj
 }
 
+// ─── Validadores especializados (convenience wrappers) ──────────────
+
+// Valida montos en CLP (entero, >= 0)
+export const validateCurrency = (value, opts = {}) =>
+  validateNumber(value, { min: 0, integer: true, label: opts.label || 'Monto', ...opts })
+
+// Valida enteros positivos (>= 1)
+export const validatePositiveInteger = (value, opts = {}) =>
+  validateNumber(value, { min: 1, integer: true, label: opts.label || 'Cantidad', ...opts })
+
+// Valida porcentajes (0-100, acepta decimales)
+export const validatePercentage = (value, opts = {}) =>
+  validateNumber(value, { min: 0, max: 100, label: opts.label || 'Porcentaje', ...opts })
+
+// ─── Validador de formulario completo ───────────────────────────────
+// Recibe un objeto de reglas { campo: (value) => errorMsg | null }
+// Retorna { valid, errors: { campo: errorMsg } }
+export const validateForm = (data, rules) => {
+  const errors = {}
+  let valid = true
+  for (const [field, validator] of Object.entries(rules)) {
+    const result = validator(data[field])
+    if (result && result.error) {
+      errors[field] = result.error
+      valid = false
+    } else if (typeof result === 'string') {
+      errors[field] = result
+      valid = false
+    }
+  }
+  return { valid, errors }
+}
+
 // ─── Estilos de error para campos ───────────────────────────────────
 // Uso: aplicar al style del input cuando hay error
 export const errorBorderStyle = (hasError) => hasError ? { borderColor: '#ef4444' } : {}

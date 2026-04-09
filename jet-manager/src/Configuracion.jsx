@@ -9,7 +9,10 @@ import {
 import { storage } from './storage.js'
 import { DARK } from './theme.js'
 import { validateNumber, validarRUT, formatRUT, errorBorderStyle, errorMsgStyle } from './utils/validation.js'
-import { validateBackupSchema, summarizeBackup, sanitizeBackup } from './utils/backupSchema.js'
+import { validateBackupSchema, summarizeBackup, sanitizeBackup, diffBackup } from './utils/backupSchema.js'
+import ImportPreview from './components/ImportPreview.jsx'
+import { loadDTEConfig, saveDTEConfig, testConnection as testDTEConnection, isConfigured as dteIsConfigured, getDTEHistory, getFolioSummary } from './services/dte/dteService.js'
+import AutomationPanel from './components/AutomationPanel.jsx'
 import { exportarParaContador } from './utils/accountantExport.js'
 import {
   isFileSystemAccessSupported, requestDirectoryAccess, loadDirectoryHandle,
@@ -223,7 +226,7 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
     }
   }
 
-  // ── Importar BD (con validación de schema y preview) ────
+  // ── Importar BD (con validación de schema, diff preview y warnings) ─
   const importarBD = (e) => {
     const file = e.target.files?.[0]
     if (!file) return
@@ -237,8 +240,8 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
           setTimeout(() => setMsgImport(''), 6000)
           return
         }
-        // Mostrar preview antes de importar
-        setBackupPreview({ json, summary: summarizeBackup(json) })
+        const diff = diffBackup(allData, years, json)
+        setBackupPreview({ json, summary: summarizeBackup(json), validation, diff })
       } catch {
         setMsgImport('❌ Archivo inválido o corrupto')
         setTimeout(() => setMsgImport(''), 4000)
@@ -616,38 +619,23 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
         })()}
       </Seccion>
 
-      {/* ══ MODAL PREVIEW RESPALDO ══ */}
+      {/* ══ MODAL PREVIEW RESPALDO (con diff visual) ══ */}
       {backupPreview && (
-        <div onClick={() => setBackupPreview(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300, backdropFilter: 'blur(6px)' }}>
-          <div onClick={e => e.stopPropagation()} style={{ background: tc.bgPanel, border: `1px solid ${tc.border}`, borderRadius: 18, width: 460, padding: 26, boxShadow: '0 40px 80px rgba(0,0,0,0.6)' }}>
-            <div style={{ fontSize: 16, fontWeight: 800, color: tc.textPrimary, marginBottom: 4 }}>Confirmar importación de respaldo</div>
-            <div style={{ fontSize: 11.5, color: tc.textFaint, marginBottom: 16 }}>Revisa los datos antes de sobreescribir.</div>
-            {[
-              ['Años incluidos',    backupPreview.summary.years.join(', ')],
-              ['Total productos',   backupPreview.summary.totalProductos],
-              ['Total importaciones',backupPreview.summary.totalImportaciones],
-              ['Total ventas',      backupPreview.summary.totalVentas],
-              ['Regímenes',         backupPreview.summary.regimes.join(', ')],
-              ['Fecha exportación', backupPreview.json.exportDate ? new Date(backupPreview.json.exportDate).toLocaleDateString('es-CL') : '—'],
-            ].map(([k, v]) => (
-              <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0', borderBottom: `1px solid ${tc.borderFaint}`, fontSize: 12 }}>
-                <span style={{ color: tc.textFaint }}>{k}</span>
-                <span style={{ fontWeight: 600, color: tc.textSecond }}>{v}</span>
-              </div>
-            ))}
-            <div style={{ marginTop: 14, background: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: 8, padding: '8px 12px', fontSize: 11.5, color: isDark ? '#fbbf24' : '#92400e', lineHeight: 1.5 }}>
-              <strong>Atención:</strong> Esto reemplazará todos los datos actuales del sistema.
-            </div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-              <button onClick={() => setBackupPreview(null)} style={{ flex: 1, padding: '9px', borderRadius: 8, background: 'transparent', border: `1px solid ${tc.border}`, color: tc.textMuted, fontSize: 13, cursor: 'pointer' }}>
-                Cancelar
-              </button>
-              <button onClick={confirmarImport} style={{ flex: 1, padding: '9px', borderRadius: 8, background: 'linear-gradient(135deg,#1d4ed8,#0891b2)', border: 'none', color: 'white', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
-                Confirmar importación
-              </button>
-            </div>
-          </div>
-        </div>
+        <ImportPreview
+          diff={backupPreview.diff}
+          validation={backupPreview.validation}
+          summary={backupPreview.summary}
+          exportDate={backupPreview.json.exportDate}
+          onConfirm={confirmarImport}
+          onCancel={() => setBackupPreview(null)}
+          onAutoBackup={async () => {
+            try {
+              await performAutoBackup({ allData, years, currentYear, maxBackups: autoBackupMax })
+            } catch { /* fallback: user can export manually */ }
+          }}
+          t={tc}
+          isDark={isDark}
+        />
       )}
 
       {/* ══ MERCADOLIBRE ══ */}
@@ -874,6 +862,9 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
                   </div>
                 )
               })()}
+
+              {/* Automation Panel — ML → DTE */}
+              <AutomationPanel t={tc} isDark={isDark} />
             </div>
           )
         })()}
@@ -1126,7 +1117,9 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
                         <button onClick={async () => {
                           try {
                             const data = await gdriveDownloadBackup(f.id)
-                            setBackupPreview({ json: data, summary: summarizeBackup(data) })
+                            const validation = validateBackupSchema(data)
+                            const diff = diffBackup(allData, years, data)
+                            setBackupPreview({ json: data, summary: summarizeBackup(data), validation, diff })
                           } catch (err) { setCloudStatus('Error al descargar: ' + err.message); setTimeout(() => setCloudStatus(''), 3000) }
                         }} style={{ padding: '2px 8px', borderRadius: 5, background: 'rgba(99,102,241,0.1)', border: '1px solid rgba(99,102,241,0.2)', color: '#818cf8', fontSize: 10, cursor: 'pointer' }}>
                           Restaurar
@@ -1139,6 +1132,167 @@ export default function Configuracion({ data, currentYear, allData, years, onDat
             </>
           )}
         </div>
+      </Seccion>
+
+      {/* ══ FACTURACION ELECTRONICA (SII) ══ */}
+      <Seccion titulo="Facturación Electrónica (SII)" subtitulo="Emisión de DTE con SimpleAPI o LibreDTE" icon={FileText} defaultOpen={false} t={tc} isDark={isDark}>
+        {(() => {
+          const [dteProvider, setDteProvider] = useState(() => {
+            const cfg = loadDTEConfig(); return cfg?.provider || 'simpleapi'
+          })
+          const [dteApiKey, setDteApiKey] = useState(() => {
+            const cfg = loadDTEConfig(); return cfg?.apiKey || ''
+          })
+          const [dteApiUrl, setDteApiUrl] = useState(() => {
+            const cfg = loadDTEConfig(); return cfg?.apiUrl || ''
+          })
+          const [dteApiUser, setDteApiUser] = useState(() => {
+            const cfg = loadDTEConfig(); return cfg?.apiUser || ''
+          })
+          const [dteApiPass, setDteApiPass] = useState(() => {
+            const cfg = loadDTEConfig(); return cfg?.apiPass || ''
+          })
+          const [dteStatus, setDteStatus] = useState('')
+          const [dteTesting, setDteTesting] = useState(false)
+          const [dteConfigured, setDteConfigured] = useState(() => dteIsConfigured())
+
+          const saveDTE = () => {
+            const cfg = {
+              provider:    dteProvider,
+              apiKey:      dteApiKey,
+              apiUrl:      dteApiUrl || undefined,
+              apiUser:     dteApiUser || undefined,
+              apiPass:     dteApiPass || undefined,
+              rutEmpresa:  form.rut,
+            }
+            saveDTEConfig(cfg)
+            setDteConfigured(true)
+            setDteStatus('Configuracion guardada')
+            setTimeout(() => setDteStatus(''), 2500)
+          }
+
+          const testDTE = async () => {
+            saveDTE()
+            setDteTesting(true)
+            try {
+              const result = await testDTEConnection()
+              setDteStatus(result.valid ? `Conectado: ${result.message}` : `Error: ${result.message}`)
+            } catch (err) {
+              setDteStatus(`Error: ${err.message}`)
+            }
+            setDteTesting(false)
+            setTimeout(() => setDteStatus(''), 6000)
+          }
+
+          const folios = dteConfigured ? getFolioSummary() : []
+          const history = dteConfigured ? getDTEHistory().slice(-5).reverse() : []
+
+          return (
+            <div>
+              <div style={{ background: isDark ? 'rgba(37,99,235,0.06)' : 'rgba(219,234,254,0.4)', border: `1px solid ${isDark ? 'rgba(37,99,235,0.15)' : '#bfdbfe'}`, borderRadius: 9, padding: '10px 14px', fontSize: 11.5, color: isDark ? '#93c5fd' : '#1d4ed8', lineHeight: 1.6, marginBottom: 14 }}>
+                <strong>Proveedores soportados:</strong> SimpleAPI (500 consultas gratis/mes, simpleapi.cl) y LibreDTE (libredte.cl).
+                Ambos permiten emitir boletas (DTE 39), facturas (DTE 33) y notas de credito (DTE 61) directamente al SII.
+              </div>
+
+              {/* Provider selector */}
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: tc.textFaint, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 5 }}>Proveedor</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {[{ key: 'simpleapi', label: 'SimpleAPI' }, { key: 'libredte', label: 'LibreDTE' }].map(p => (
+                    <button key={p.key} onClick={() => setDteProvider(p.key)} style={{
+                      flex: 1, padding: '9px 16px', borderRadius: 8,
+                      background: dteProvider === p.key ? tc.accentBg : 'transparent',
+                      border: `1px solid ${dteProvider === p.key ? 'rgba(59,130,246,0.3)' : tc.border}`,
+                      color: dteProvider === p.key ? tc.accentText : tc.textMuted,
+                      fontSize: 13, fontWeight: 700, cursor: 'pointer',
+                    }}>
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Credentials */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 14 }}>
+                {dteProvider === 'simpleapi' ? (
+                  <>
+                    <Campo label="API Key" value={dteApiKey} onChange={setDteApiKey}
+                      placeholder="Tu API key de SimpleAPI" tc={tc} type="password" />
+                    <Campo label="API URL (opcional)" value={dteApiUrl} onChange={setDteApiUrl}
+                      placeholder="https://api.simpleapi.cl/api/v1" hint="Dejar vacio para usar URL por defecto" tc={tc} />
+                  </>
+                ) : (
+                  <>
+                    <Campo label="Usuario / Email" value={dteApiUser} onChange={setDteApiUser}
+                      placeholder="usuario@empresa.cl" tc={tc} />
+                    <Campo label="Contraseña" value={dteApiPass} onChange={setDteApiPass}
+                      placeholder="Contraseña LibreDTE" tc={tc} type="password" />
+                    <Campo label="API URL (opcional)" value={dteApiUrl} onChange={setDteApiUrl}
+                      placeholder="https://libredte.cl/api" hint="Dejar vacio para URL por defecto" tc={tc} />
+                    <Campo label="Hash API (alternativo)" value={dteApiKey} onChange={setDteApiKey}
+                      placeholder="Base64 hash (reemplaza usuario/pass)" tc={tc} type="password" />
+                  </>
+                )}
+              </div>
+
+              {/* Actions */}
+              <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+                <button onClick={saveDTE} style={{
+                  display: 'flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 8,
+                  background: 'linear-gradient(135deg,#1d4ed8,#0891b2)', border: 'none',
+                  color: 'white', fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+                }}>
+                  <Save size={13} /> Guardar
+                </button>
+                <button onClick={testDTE} disabled={dteTesting} style={{
+                  display: 'flex', alignItems: 'center', gap: 6, padding: '9px 18px', borderRadius: 8,
+                  background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.25)',
+                  color: '#34d399', fontSize: 12.5, fontWeight: 700, cursor: dteTesting ? 'wait' : 'pointer',
+                }}>
+                  {dteTesting ? 'Probando...' : 'Probar conexion'}
+                </button>
+              </div>
+              {dteStatus && (
+                <div style={{ fontSize: 12, color: dteStatus.startsWith('Error') ? '#f87171' : '#34d399', marginBottom: 10 }}>{dteStatus}</div>
+              )}
+
+              {/* Folio summary */}
+              {folios.length > 0 && (
+                <div style={{ borderTop: `1px solid ${tc.border}`, paddingTop: 14, marginTop: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: tc.textMuted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.8 }}>Folios emitidos</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 80px', gap: '2px 8px', fontSize: 11.5 }}>
+                    {folios.map(f => (
+                      <React.Fragment key={f.tipo}>
+                        <div style={{ color: tc.textFaint, padding: '3px 0', borderBottom: `1px solid ${tc.borderFaint}` }}>{f.label}</div>
+                        <div style={{ color: tc.textSecond, fontFamily: "'JetBrains Mono',monospace", textAlign: 'right', padding: '3px 0', borderBottom: `1px solid ${tc.borderFaint}` }}>
+                          #{f.lastFolio}
+                        </div>
+                        <div style={{ color: tc.textGhost, textAlign: 'right', padding: '3px 0', borderBottom: `1px solid ${tc.borderFaint}` }}>
+                          {f.total} emitidos{f.gaps.length > 0 && <span style={{ color: '#fbbf24' }}> ({f.gaps.length} huecos)</span>}
+                        </div>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Recent DTE history */}
+              {history.length > 0 && (
+                <div style={{ borderTop: `1px solid ${tc.border}`, paddingTop: 14, marginTop: 10 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: tc.textMuted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.8 }}>Ultimas emisiones</div>
+                  {history.map((h, i) => (
+                    <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', borderBottom: `1px solid ${tc.borderFaint}`, fontSize: 11 }}>
+                      <span style={{ color: tc.textFaint }}>{h.tipoLabel || h.action} — Folio #{h.folio || '?'}</span>
+                      <span style={{ color: h.status === 'accepted' ? '#34d399' : h.status === 'rejected' ? '#f87171' : '#fbbf24' }}>
+                        {h.status || 'enviado'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })()}
       </Seccion>
 
       {/* ══ ACERCA DE ══ */}

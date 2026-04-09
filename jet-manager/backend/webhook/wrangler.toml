@@ -1,0 +1,35 @@
+# ══════════════════════════════════════════════════════════════════════
+# Cloudflare Worker — ML Webhook Handler
+# Recibe notificaciones de MercadoLibre (orders_v2), genera DTE,
+# envía al SII y adjunta PDF al chat de ML.
+#
+# Deploy: npx wrangler deploy
+# Dev:    npx wrangler dev
+# ══════════════════════════════════════════════════════════════════════
+
+name = "jet-manager-ml-webhook"
+main = "handler.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+ENVIRONMENT = "production"
+
+# Secrets (set via `wrangler secret put`):
+# ML_CLIENT_ID
+# ML_CLIENT_SECRET
+# ML_ACCESS_TOKEN
+# DTE_API_KEY
+# DTE_API_URL
+# DTE_PROVIDER (simpleapi | libredte)
+# EMPRESA_RUT
+# EMPRESA_RAZON_SOCIAL
+# EMPRESA_GIRO
+# EMPRESA_DIRECCION
+# EMPRESA_COMUNA
+
+# KV namespace for token refresh and state
+# Create: wrangler kv:namespace create "JET_ML_STATE"
+# Then uncomment and paste the id:
+# [[kv_namespaces]]
+# binding = "JET_ML_STATE"
+# id = "your-kv-namespace-id"

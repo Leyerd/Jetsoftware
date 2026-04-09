@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaRetencionHonorarios } from './constants.js'
 import { DARK } from './theme.js'
-import { validateNumber, validarRUT, formatRUT, errorMsgStyle } from './utils/validation.js'
+import { validateNumber, validateDate, validarRUT, formatRUT, errorMsgStyle } from './utils/validation.js'
 
 // ─── AUDIT LEGAL ──────────────────────────────────────────────────
 // Honorarios pagados a personas naturales (boletas de honorarios):
@@ -68,6 +68,8 @@ export default function Honorarios({ data, currentYear, onDataChange, t, isDark 
     if (!form.proveedor.trim()) errs.proveedor = 'Nombre del prestador es obligatorio'
     const montoVal = validateNumber(form.monto, { min: 1, required: true, label: 'Monto bruto' })
     if (!montoVal.valid) errs.monto = montoVal.error
+    const fechaVal = validateDate(form.fecha, { required: true, notFuture: true, label: 'Fecha' })
+    if (!fechaVal.valid) errs.fecha = fechaVal.error
     if (form.rut && form.rut.length > 3 && !validarRUT(form.rut).valid) errs.rut = validarRUT(form.rut).error
     if (Object.keys(errs).length) { setFormErrors(errs); return }
     setFormErrors({})

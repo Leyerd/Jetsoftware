@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import { formatCLP, MESES_FULL, CATEGORIAS_GASTOS } from './constants.js'
 import { DARK } from './theme.js'
+import { validateNumber, validateDate, sanitizeString } from './utils/validation.js'
 
 // ─── Input reutilizable ────────────────────────────────────────────
 function GastoInput({ label, value, onChange, placeholder, type = 'text', hint, tc, disabled = false, required = false }) {
@@ -100,8 +101,10 @@ function GastoModal({ gasto, onSave, onClose, tc }) {
   const validate = () => {
     const e = {}
     if (!form.concepto.trim()) e.concepto = 'El concepto es obligatorio'
-    if (!form.monto || isNaN(form.monto) || parseFloat(form.monto) <= 0) e.monto = 'Ingresa un monto valido'
-    if (!form.fecha) e.fecha = 'La fecha es obligatoria'
+    const vMonto = validateNumber(form.monto, { min: 1, required: true, integer: true, label: 'Monto' })
+    if (!vMonto.valid) e.monto = vMonto.error
+    const vFecha = validateDate(form.fecha, { required: true, notFuture: true, label: 'Fecha' })
+    if (!vFecha.valid) e.fecha = vFecha.error
     if (!form.categoria) e.categoria = 'Selecciona una categoria'
     return e
   }
@@ -112,6 +115,8 @@ function GastoModal({ gasto, onSave, onClose, tc }) {
     onSave({
       ...(gasto || {}),
       ...form,
+      descripcion: sanitizeString(form.descripcion?.trim() || ''),
+      proveedor:   sanitizeString(form.proveedor?.trim() || ''),
       monto: parseFloat(form.monto),
     })
   }

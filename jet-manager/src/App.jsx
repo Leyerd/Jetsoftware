@@ -8,6 +8,7 @@ import {
 import { storage } from './storage.js'
 import { saveCurrencyRate } from './utils/currencyHistory.js'
 import { NAV, MESES_FULL, makeSampleData, recalcVentasMensuales, normalizarRegimen, labelRegimen, REGIMENES, tasaPPM, tasaIDPC, carryOverYear } from './constants.js'
+import { detectChanges, appendEntries, createEntry, EVENT_TYPES } from './services/bitacora.js'
 import { performAutoBackup, startAutoBackup, stopAutoBackup } from './services/autoBackup.js'
 import { performCloudBackup, startCloudBackup, stopCloudBackup, isConnected as gdriveIsConnected } from './services/googleDriveBackup.js'
 import { DARK, LIGHT } from './theme.js'
@@ -31,6 +32,7 @@ const PlanCuentas        = React.lazy(() => import('./PlanCuentas.jsx'))
 const Auditoria          = React.lazy(() => import('./Auditoria.jsx'))
 const Configuracion      = React.lazy(() => import('./Configuracion.jsx'))
 const GastosOperativos   = React.lazy(() => import('./GastosOperativos.jsx'))
+const Retiros            = React.lazy(() => import('./Retiros.jsx'))
 import ModulePlaceholder from './ModulePlaceholder.jsx'
 
 const SCHEMA_VERSION = 2 // Increment when data structure changes
@@ -305,18 +307,33 @@ export default function App() {
       const currentD = allData[year] || {}
       const fresh = {
         year,
+        // Preserve structural/config data
         regime:            currentD.regime    || '14d8',
         empresa:           currentD.empresa   || {},
         productos:         currentD.productos || [],
+        activos_fijos:     currentD.activos_fijos || [],
+        // Preserve carry-forward fiscal data
+        perdida_acumulada: currentD.perdida_acumulada || 0,
+        ipc_variacion:     currentD.ipc_variacion || 0,
+        capital_aportado:  currentD.capital_aportado || 0,
+        rai_apertura:      currentD.rai_apertura,
+        sac_apertura:      currentD.sac_apertura,
+        rex_apertura:      currentD.rex_apertura,
+        iva_remanente_anterior: currentD.iva_remanente_anterior || 0,
+        ingreso_diferido_total: currentD.ingreso_diferido_total || 0,
+        ingreso_diferido_anios: currentD.ingreso_diferido_anios || 5,
+        presupuesto:       currentD.presupuesto,
+        plan_cuentas_custom: currentD.plan_cuentas_custom,
+        // Reset transactional data
         ventas:            Array.from({ length: 12 }, (_, i) => ({ mes: i+1, ingresos:0, egresos:0, ivaDebito:0, ivaCredito:0, utilidad:0, ppm:0 })),
         ventas_reg:        [],
         importaciones:     [],
         gastos_manuales:   [],
+        gastos_operativos: [],
         honorarios:        [],
         retiros_dueno:     [],
         declaracionesF29:  [],
         transacciones:     [],
-        activos_fijos:     [],
         changelog:         [],
       }
       setAllData(p => ({ ...p, [year]: fresh }))
@@ -334,44 +351,11 @@ export default function App() {
     }
   }
 
-  // ── Changelog: detecta cambios y agrega entradas ─────────────
+  // ── Bitacora: detecta cambios y agrega entradas (via services/bitacora.js) ──
   const withChangelog = (prevData, newData) => {
-    const entries = []
-    const ts = new Date().toISOString()
-    const prevF29 = prevData.declaracionesF29 || []
-    const newF29 = newData.declaracionesF29 || []
-
-    newF29.forEach(d => {
-      const prev = prevF29.find(p => p.mes === d.mes && p.año === d.año)
-      const mesLabel = MESES_FULL[(d.mes || 1) - 1]
-      if (d.bloqueado && (!prev || !prev.bloqueado)) {
-        entries.push({ timestamp: ts, action: 'f29_locked', module: 'F29', details: `${mesLabel} ${d.año} bloqueado` })
-      }
-      if (!d.bloqueado && prev?.bloqueado) {
-        entries.push({ timestamp: ts, action: 'f29_unlocked', module: 'F29', details: `${mesLabel} ${d.año} desbloqueado` })
-      }
-      if (d.pagada && prev && !prev.pagada) {
-        entries.push({ timestamp: ts, action: 'f29_paid', module: 'F29', details: `${mesLabel} ${d.año} marcado como pagado` })
-      }
-      if (!d.pagada && prev?.pagada) {
-        entries.push({ timestamp: ts, action: 'f29_unpaid', module: 'F29', details: `${mesLabel} ${d.año} desmarcado como pagado` })
-      }
-    })
-
-    if (newData.regime && prevData.regime && newData.regime !== prevData.regime) {
-      entries.push({ timestamp: ts, action: 'regime_changed', module: 'Config', details: `${labelRegimen(prevData.regime)} → ${labelRegimen(newData.regime)}` })
-    }
-
-    const prevProd = (prevData.productos || []).length
-    const newProd = (newData.productos || []).length
-    const prevImp = (prevData.importaciones || []).length
-    const newImp = (newData.importaciones || []).length
-    if (Math.abs(newProd - prevProd) > 5 || Math.abs(newImp - prevImp) > 5) {
-      entries.push({ timestamp: ts, action: 'data_import', module: 'Datos', details: `Productos: ${prevProd}→${newProd}, Importaciones: ${prevImp}→${newImp}` })
-    }
-
+    const entries = detectChanges(prevData, newData)
     if (entries.length === 0) return newData
-    const changelog = [...(newData.changelog || []), ...entries].slice(-500)
+    const changelog = appendEntries(newData.changelog, entries)
     return { ...newData, changelog }
   }
 
@@ -644,10 +628,28 @@ export default function App() {
             </div>
           )}
 
+          {/* Storage quota alert */}
+          {(() => {
+            const usage = storage.getUsage()
+            if (usage.percentUsed < 80) return null
+            const isHigh = usage.percentUsed >= 90
+            return (
+              <div style={{ padding: '6px 20px', background: isHigh ? (isDark ? 'rgba(239,68,68,0.10)' : '#fef2f2') : (isDark ? 'rgba(245,158,11,0.08)' : '#fffbeb'), borderBottom: `1px solid ${isHigh ? 'rgba(239,68,68,0.25)' : 'rgba(245,158,11,0.25)'}`, display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5 }}>
+                <div style={{ width: 6, height: 6, borderRadius: '50%', background: isHigh ? '#ef4444' : '#f59e0b', flexShrink: 0 }} />
+                <span style={{ color: isHigh ? '#f87171' : '#f59e0b', fontWeight: 600 }}>
+                  Almacenamiento al {usage.percentUsed.toFixed(0)}%
+                </span>
+                <span style={{ color: isDark ? '#94a3b8' : '#64748b' }}>
+                  ({usage.usedMB.toFixed(1)} MB) — Exporta un respaldo desde Configuración.
+                </span>
+              </div>
+            )
+          })()}
+
           <main style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', background: t.bg }}>
            <React.Suspense fallback={<LazyFallback t={t} />}>
            <ModuleErrorBoundary key={mod + '-' + currentYear} t={t}>
-            {mod === 'dashboard'     && <Dashboard     data={data} currentYear={currentYear} allData={allData} years={years} t={t} isDark={isDark} usdRate={usdRate} />}
+            {mod === 'dashboard'     && <Dashboard     data={data} currentYear={currentYear} allData={allData} years={years} t={t} isDark={isDark} usdRate={usdRate} utmRate={utmRate} />}
             {mod === 'inventario'    && <Inventario    data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'importaciones' && <Importaciones data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} usdRate={usdRate} />}
             {mod === 'ventas'        && <Ventas        data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
@@ -658,6 +660,7 @@ export default function App() {
             {mod === 'igc_dueño'     && <F22 key={currentYear+'-dueno'}   data={data} currentYear={currentYear} utmDic={utmRate} initialTab="dueño"   t={t} isDark={isDark} allData={allData} onDataChange={handleDataChange} />}
             {mod === 'rentabilidad'  && <Rentabilidad data={data} currentYear={currentYear} t={t} isDark={isDark} />}
             {mod === 'honorarios'    && <Honorarios   data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
+            {mod === 'retiros'      && <Retiros      data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'calendario'    && <Calendario   data={data} currentYear={currentYear} t={t} isDark={isDark} />}
             {mod === 'finanzas'      && <Finanzas data={data} currentYear={currentYear} utmDic={utmRate} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'proyecciones'  && <Proyecciones data={data} currentYear={currentYear} allData={allData} years={years} utmDic={utmRate} t={t} isDark={isDark} />}
@@ -667,7 +670,7 @@ export default function App() {
             {mod === 'plan_cuentas' && <PlanCuentas data={data} currentYear={currentYear} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'auditoria'    && <Auditoria data={data} currentYear={currentYear} allData={allData} years={years} onDataChange={handleDataChange} t={t} isDark={isDark} />}
             {mod === 'configuracion' && <Configuracion data={data} currentYear={currentYear} allData={allData} years={years} onDataChange={handleDataChange} onConfigChange={handleConfigChange} utmRate={utmRate} t={t} isDark={isDark} />}
-            {!['dashboard','inventario','importaciones','ventas','libros','contabilidad','f29','f22','igc_dueño','rentabilidad','honorarios','calendario','finanzas','proyecciones','dj','gastos_op','activos_fijos','plan_cuentas','auditoria','configuracion'].includes(mod) && <ModulePlaceholder modId={mod} t={t} isDark={isDark} />}
+            {!['dashboard','inventario','importaciones','ventas','libros','contabilidad','f29','f22','igc_dueño','rentabilidad','honorarios','retiros','calendario','finanzas','proyecciones','dj','gastos_op','activos_fijos','plan_cuentas','auditoria','configuracion'].includes(mod) && <ModulePlaceholder modId={mod} t={t} isDark={isDark} />}
            </ModuleErrorBoundary>
            </React.Suspense>
           </main>

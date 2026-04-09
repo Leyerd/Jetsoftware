@@ -113,7 +113,7 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
     const arrastre = calcArrastrePerdidas(rli, perdidaAcum, ipcVar)
     const rliNeta = arrastre.rliDespuesAbsorcion
 
-    const ppmRate  = tasaPPM(regime)
+    const ppmRate  = tasaPPM(regime, 0, currentYear)
     const ppmAnual = declaraciones.reduce((a, d) => a + (d.ppm || 0), 0)
     const ppmCalc  = Math.round(ingresosVentas * ppmRate)
 
@@ -132,9 +132,8 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
     //   14D8: sin crédito (empresa no pagó IDPC)
     // En 14D3 el sistema es 100% integrado: el IDPC pagado por la empresa
     // se acredita íntegramente contra el IGC del dueño.
-    const creditoIDPC = regime === '14d3'
-      ? idpc   // crédito total — 100% integrado ProPyme General
-      : regime === '14a' ? Math.round(idpc * 0.65) : 0
+    const factor = factorCreditoIDPC(regime)
+    const creditoIDPC = factor === 1 ? idpc : Math.round(idpc * factor)
 
     const igcFinal = Math.max(0, (igcCalc?.impuesto || 0) - ppmAnual - creditoIDPC)
 
@@ -224,7 +223,7 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
     const rexApertura = data.rex_apertura ?? 0
     const capitalAportado = data.capital_aportado ?? 0
 
-    const rai = calcRAI(calc.rli, calc.idpc, retirosDueno, raiApertura)
+    const rai = calcRAI(calc.rliNeta, calc.idpc, retirosDueno, raiApertura)
     const sac = calcSAC(regime, calc.idpc, rai.retiroAfecto, raiApertura, sacApertura, currentYear)
     const rex = calcREX(regime, retirosDueno, rai.retiroAfecto, rexApertura)
 
@@ -582,7 +581,7 @@ export default function F22({ data, currentYear, utmDic, initialTab, t, isDark, 
                         ['= Diferencia a pagar', formatCLP(Math.max(0, calc.idpc - calc.ppmAnual))],
                         regime === '14d3'
                           ? ['→ Crédito del dueño (100% del IDPC)', `${formatCLP(calc.idpc)}`]
-                          : ['→ Crédito del dueño (65% del IDPC)', `${formatCLP(Math.round(calc.idpc * 0.65))}`],
+                          : [`→ Crédito del dueño (${Math.round(factorCreditoIDPC(regime)*100)}% del IDPC)`, `${formatCLP(Math.round(calc.idpc * factorCreditoIDPC(regime)))}`],
                       ].map(([k, v]) => (
                         <div key={k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: tc.textFaint, marginBottom: 3 }}>
                           <span>{k}</span><span style={{ fontFamily: "'JetBrains Mono',monospace", color: tc.textSecond }}>{v}</span>

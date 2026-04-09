@@ -10,8 +10,9 @@ import {
 import { MESES, MESES_FULL, formatCLP, pct, normalizarRegimen, tasaPPM } from './constants.js'
 import { DARK } from './theme.js'
 import { calcDiferenciaCambio } from './utils/currencyHistory.js'
+import TaxRiskPanel from './components/TaxRiskPanel.jsx'
 
-export default function Dashboard({ data, currentYear, allData, years, t, isDark, usdRate }) {
+export default function Dashboard({ data, currentYear, allData, years, t, isDark, usdRate, utmRate }) {
   const tc = t || DARK
   const now = new Date()
   const mi = now.getMonth()
@@ -22,7 +23,7 @@ export default function Dashboard({ data, currentYear, allData, years, t, isDark
   const ivaP = (mes.ivaDebito || 0) - (mes.ivaCredito || 0)
   // PPM: Pro-Pyme Transparente = 0.25% | Régimen General = 1%
   const regime = normalizarRegimen(data.regime)
-  const ppmRate = tasaPPM(regime)
+  const ppmRate = tasaPPM(regime, 0, currentYear)
   const pmm = mes.ppm || Math.round(ing * ppmRate)
   const varI = mesAnt.ingresos ? ((ing - mesAnt.ingresos) / mesAnt.ingresos * 100) : 0
   const varE = mesAnt.egresos ? ((egr - mesAnt.egresos) / mesAnt.egresos * 100) : 0
@@ -603,6 +604,11 @@ export default function Dashboard({ data, currentYear, allData, years, t, isDark
             </div>
           ))}
         </div>
+      </div>
+
+      {/* Tax Risk Panel */}
+      <div style={{ marginTop: 16 }}>
+        <TaxRiskPanel data={data} currentYear={currentYear} utmRate={utmRate} t={tc} isDark={isDark} />
       </div>
     </div>
   )

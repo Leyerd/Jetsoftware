@@ -6,7 +6,7 @@ import {
 } from 'lucide-react'
 import { formatCLP, MESES_FULL, calcCPP } from './constants.js'
 import { DARK } from './theme.js'
-import { validateNumber, errorMsgStyle } from './utils/validation.js'
+import { validateNumber, validateDate, sanitizeString, errorMsgStyle } from './utils/validation.js'
 import { saveRateFromImport } from './utils/currencyHistory.js'
 
 // ─── Plataformas ──────────────────────────────────────────────────
@@ -104,6 +104,9 @@ function ImportacionModal({ importacion, onSave, onClose, productos, t, isDark, 
     if (!form.productoId) e.productoId = 'Selecciona un producto'
     if (!form.proveedor.trim()) e.proveedor = 'Ingresa el proveedor'
 
+    const vFecha = validateDate(form.fecha, { required: true, notFuture: true, label: 'Fecha' })
+    if (!vFecha.valid) e.fecha = vFecha.error
+
     const vPrecio = validateNumber(form.precioUnitario, { min: 0.01, required: true, label: 'Precio unitario' })
     if (!vPrecio.valid) e.precioUnitario = vPrecio.error
 
@@ -124,6 +127,9 @@ function ImportacionModal({ importacion, onSave, onClose, productos, t, isDark, 
     const vAdValorem = validateNumber(form.adValoremPct, { min: 0, max: 100, label: 'Ad Valorem' })
     if (!vAdValorem.valid) e.adValoremPct = vAdValorem.error
 
+    const vOtros = validateNumber(form.otrosCostos, { min: 0, label: 'Otros costos' })
+    if (!vOtros.valid) e.otrosCostos = vOtros.error
+
     return e
   }
 
@@ -133,6 +139,8 @@ function ImportacionModal({ importacion, onSave, onClose, productos, t, isDark, 
     onSave({
       ...(importacion || {}),
       ...form,
+      proveedor:       sanitizeString(form.proveedor?.trim() || ''),
+      notas:           sanitizeString(form.notas?.trim() || ''),
       precioUnitario:  parseFloat(form.precioUnitario),
       flete:           parseFloat(form.flete) || 0,
       seguro:          parseFloat(form.seguro) || 0,
@@ -145,10 +153,10 @@ function ImportacionModal({ importacion, onSave, onClose, productos, t, isDark, 
       aduanaCLP, otrosCLP, totalCLP, costoUnitario,
       aduana,
       // DIN Customs
-      numeroDIN:        form.numeroDIN.trim(),
+      numeroDIN:        sanitizeString(form.numeroDIN.trim()),
       fechaInternacion: form.fechaInternacion,
-      agenteAduana:     form.agenteAduana.trim(),
-      codigoArancelario:form.codigoArancelario.trim(),
+      agenteAduana:     sanitizeString(form.agenteAduana.trim()),
+      codigoArancelario:sanitizeString(form.codigoArancelario.trim()),
       sinDIN:           form.sinDIN,
     })
   }
@@ -795,6 +803,23 @@ export default function Importaciones({ data, currentYear, onDataChange, t, isDa
             ultimoCostoTotal: imp.costoUnitario,  // mantener por compatibilidad
             alerta: nuevoStock <= (p.stockMinimo||5),
             historial: [...(p.historial||[]), mov],
+          }
+        })
+      }
+      // Si se editó una importación ya recibida (cambió costo/cantidad): recalcular CPP
+      if (isRecibido && wasRecibido && (editando.unidades !== imp.unidades || editando.costoUnitario !== imp.costoUnitario)) {
+        nuevosProductos = nuevosProductos.map(p => {
+          if (p.id !== imp.productoId) return p
+          // Revertir la entrada anterior y aplicar la nueva
+          const stockSinEsta = Math.max(0, (p.stock || 0) - (editando.unidades || 0))
+          const nuevoStock = stockSinEsta + (imp.unidades || 0)
+          const cppAnterior = p.costoCPP || p.ultimoCostoTotal || 0
+          const nuevoCPP = calcCPP(stockSinEsta, cppAnterior, imp.unidades || 0, imp.costoUnitario || 0)
+          return {
+            ...p, stock: nuevoStock,
+            costoCPP: nuevoCPP,
+            ultimoCostoTotal: imp.costoUnitario,
+            alerta: nuevoStock <= (p.stockMinimo || 5),
           }
         })
       }

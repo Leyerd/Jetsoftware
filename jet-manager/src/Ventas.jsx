@@ -9,8 +9,9 @@ import {
 import { formatCLP, MESES_FULL } from './constants.js'
 import { DARK } from './theme.js'
 import { storage } from './storage.js'
-import { validateNumber, errorMsgStyle } from './utils/validation.js'
+import { validateNumber, validateDate, sanitizeString, errorMsgStyle } from './utils/validation.js'
 import { isMLConnected, syncOrders, deduplicateVentas } from './services/mercadolibre.js'
+import { emitDTE, isConfigured as dteIsConfigured, DTE_STATUS, DTE_LABELS } from './services/dte/dteService.js'
 
 // ─── Canales de venta ─────────────────────────────────────────────
 const CANALES = ['MercadoLibre', 'Venta directa', 'Instagram', 'WhatsApp', 'Otra']
@@ -157,6 +158,9 @@ function VentaModal({ venta, onSave, onClose, productos, comisionesML, t, isDark
     const e = {}
     if (!form.productoId)  e.productoId  = 'Selecciona un producto'
 
+    const vFecha = validateDate(form.fecha, { required: true, notFuture: true, label: 'Fecha' })
+    if (!vFecha.valid) e.fecha = vFecha.error
+
     const vPrecio = validateNumber(form.precioVenta, { min: 1, required: true, integer: true, label: 'Precio de venta' })
     if (!vPrecio.valid) e.precioVenta = vPrecio.error
 
@@ -166,9 +170,11 @@ function VentaModal({ venta, onSave, onClose, productos, comisionesML, t, isDark
     const vComision = validateNumber(form.comisionPct, { min: 0, max: 100, label: 'Comisión' })
     if (!vComision.valid) e.comisionPct = vComision.error
 
+    const vComExtra = validateNumber(form.comisionExtra, { min: 0, label: 'Comisión extra' })
+    if (!vComExtra.valid) e.comisionExtra = vComExtra.error
+
     if (prodSeleccionado && form.estado === 'completada' && !e.unidades) {
       const nuevasUnidades = parseInt(form.unidades) || 0
-      // Stock disponible real = stock actual + lo que esta venta ya tenía comprometido (si era completada)
       const unidadesYaDescontadas = (isEdit && venta?.estado === 'completada') ? (venta?.unidades || 0) : 0
       const stockDisponible = (prodSeleccionado.stock || 0) + unidadesYaDescontadas
       if (nuevasUnidades > stockDisponible) {
@@ -191,6 +197,8 @@ function VentaModal({ venta, onSave, onClose, productos, comisionesML, t, isDark
     onSave({
       ...(venta || {}),
       ...form,
+      notas:         sanitizeString(form.notas || ''),
+      nroOrden:      sanitizeString(form.nroOrden || ''),
       precioVenta:   parseFloat(form.precioVenta),
       comisionPct:   parseFloat(form.comisionPct) || 0,
       comisionExtra: parseFloat(form.comisionExtra) || 0,
@@ -782,6 +790,8 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
   const [showInfoFacturacion, setShowInfoFacturacion] = useState(false)
   const [devolviendo, setDevolviendo]               = useState(null)
   const [mlSyncing, setMlSyncing]                   = useState(false)
+  const [dteEmitting, setDteEmitting]               = useState(null) // ventaId being emitted
+  const [dteMsg, setDteMsg]                         = useState('')
   const [mlSyncMsg, setMlSyncMsg]                   = useState('')
 
   const ventasFiltradas = useMemo(() => {
@@ -880,6 +890,28 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
 
     saveData({ ...data, ventas_reg: nuevasVentas, productos: nuevosProductos })
     setModalNuevo(false); setEditando(null)
+  }
+
+  // ── Emitir DTE para una venta ──────────────────────────────────────
+  const handleEmitDTE = async (v) => {
+    if (!dteIsConfigured()) { setDteMsg('Configura tu proveedor DTE en Configuracion > Facturacion Electronica'); setTimeout(() => setDteMsg(''), 5000); return }
+    if (v.dte?.trackId) { setDteMsg('Esta venta ya tiene un DTE emitido'); setTimeout(() => setDteMsg(''), 3000); return }
+
+    setDteEmitting(v.id)
+    try {
+      const empresa = data.empresa || {}
+      const result = await emitDTE(v, empresa)
+      // Attach DTE info to the venta
+      const updatedVentas = ventas.map(ve => ve.id === v.id
+        ? { ...ve, dte: { folio: result.folio, trackId: result.trackId, status: result.status, tipo: result.tipo, tipoLabel: result.tipoLabel, emitidoAt: new Date().toISOString() } }
+        : ve)
+      saveData({ ...data, ventas_reg: updatedVentas })
+      setDteMsg(`DTE ${result.tipoLabel} #${result.folio} emitido`)
+    } catch (err) {
+      setDteMsg(`Error DTE: ${err.message}`)
+    }
+    setDteEmitting(null)
+    setTimeout(() => setDteMsg(''), 5000)
   }
 
   const handleDelete = (v) => {
@@ -1060,6 +1092,16 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
           border: `1px solid ${mlSyncMsg.startsWith('Error') ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)'}`,
           color: mlSyncMsg.startsWith('Error') ? '#f87171' : '#34d399' }}>
           {mlSyncMsg}
+        </div>
+      )}
+
+      {/* DTE message */}
+      {dteMsg && (
+        <div style={{ marginBottom: 12, padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+          background: dteMsg.startsWith('Error') ? 'rgba(239,68,68,0.08)' : 'rgba(6,182,212,0.08)',
+          border: `1px solid ${dteMsg.startsWith('Error') ? 'rgba(239,68,68,0.2)' : 'rgba(6,182,212,0.2)'}`,
+          color: dteMsg.startsWith('Error') ? '#f87171' : '#22d3ee' }}>
+          {dteMsg}
         </div>
       )}
 
@@ -1285,6 +1327,15 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
                           </>
                         )}
                         {estadoBadge(v.estado)}
+                        {v.dte?.trackId && (
+                          <span style={{ fontSize:10, fontWeight:600, padding:'1px 6px', borderRadius:4,
+                            background: v.dte.status === 'accepted' ? 'rgba(16,185,129,0.12)' : v.dte.status === 'rejected' ? 'rgba(239,68,68,0.12)' : 'rgba(6,182,212,0.12)',
+                            color: v.dte.status === 'accepted' ? '#34d399' : v.dte.status === 'rejected' ? '#f87171' : '#22d3ee',
+                          }}>
+                            DTE #{v.dte.folio}
+                          </span>
+                        )}
+                        {dteEmitting === v.id && <Loader2 size={12} color="#0891b2" style={{ animation: 'lazySpin 0.8s linear infinite' }} />}
                       </div>
                       <div style={{ display:'flex', gap:12, flexWrap:'wrap', fontSize:11.5, color: tc.textFaint }}>
                         <span>📅 {v.fecha}</span>
@@ -1318,6 +1369,7 @@ export default function Ventas({ data, currentYear, onDataChange, t, isDark }) {
                         { fn:()=>setEditando(v),  icon:Edit2, c:'#f59e0b', title:'Editar' },
                         { fn:()=>setEliminando(v),icon:Trash2,c:'#ef4444', title:'Eliminar' },
                         ...(v.estado === 'completada' ? [{ fn:()=>setDevolviendo(v), icon:RotateCcw, c:'#8b5cf6', title:'Registrar Devolución' }] : []),
+                        ...(v.estado === 'completada' && !v.dte?.trackId && dteIsConfigured() ? [{ fn:()=>handleEmitDTE(v), icon:FileText, c:'#0891b2', title:'Emitir DTE al SII' }] : []),
                       ].map(({ fn, icon:Ic, c, title }, i) => (
                         <button key={i} onClick={fn} title={title} style={{
                           width:30, height:30, borderRadius:7,

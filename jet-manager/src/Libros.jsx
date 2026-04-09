@@ -46,7 +46,7 @@ const buildLibroVentas = (ventas_reg, productos) => {
     .map(v => {
       const prod   = (productos || []).find(p => p.id === v.productoId)
       const esNC   = v.estado === 'devuelta'
-      const tipoDoc = esNC ? 61 : 39  // NC o Boleta
+      const tipoDoc = esNC ? 61 : (v.tipoDocumento === 'factura' ? 33 : v.tipoDocumento === 'nd_emitida' ? 56 : 39)
       const neto   = Math.round((v.total || 0) * 100 / 119)
       const iva    = (v.total || 0) - neto
       return {

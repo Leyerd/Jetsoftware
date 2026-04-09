@@ -80,7 +80,7 @@ const calcEstadoResultados = (data, currentYear) => {
   const ebitda = utilidadBruta - gastosOperac
 
   // PPM acumulado
-  const ppmRate  = tasaPPM(regime)
+  const ppmRate  = tasaPPM(regime, 0, currentYear)
   const ppmAnual = Math.round(ingresosVentas * ppmRate)
 
   // RLI (simplificada) — Art. 29-33 LIR
@@ -161,7 +161,7 @@ const calcBalance = (data, eerr) => {
   const totalRetiros = retirosDueno.reduce((a, r) => a + (r.monto || 0), 0)
 
   // Patrimonio = Capital + Resultado del Ejercicio - Retiros
-  const patrimonio = activosTotal - pasivosTotal
+  const patrimonio = capitalAportado + resultadoEjercicio - totalRetiros
 
   return {
     valorInventario, cuentasPorCobrar, ppmPagado, caja, activosTotal,
@@ -488,7 +488,7 @@ export default function Contabilidad({ data, currentYear, onDataChange, t, isDar
             {[
               { label: 'Margen bruto', value: `${eer.margenBruto.toFixed(1)}%`, sub: 'Utilidad / Ingresos', color: eer.margenBruto >= 40 ? '#34d399' : eer.margenBruto >= 20 ? '#fbbf24' : '#f87171' },
               { label: 'Margen neto',  value: `${eer.margenNeto.toFixed(1)}%`,  sub: 'Resultado / Ingresos', color: eer.margenNeto  >= 25 ? '#34d399' : eer.margenNeto  >= 10 ? '#fbbf24' : '#f87171' },
-              { label: 'PPM acumulado (abono IGC)', value: formatCLP(eer.ppmAnual), sub: `${(tasaPPM(regime)*100 < 0.15 ? '0,125' : tasaPPM(regime)*100 < 0.22 ? '0,2' : tasaPPM(regime)*100 < 0.28 ? '0,25' : tasaPPM(regime)*100 < 0.6 ? '0,5' : '1,5') }% s/ ingresos`, color: '#f59e0b' },
+              { label: 'PPM acumulado (abono IGC)', value: formatCLP(eer.ppmAnual), sub: `${(tasaPPM(regime,0,currentYear)*100).toFixed(3).replace(/\.?0+$/,'')}% s/ ingresos`, color: '#f59e0b' },
             ].map((k, i) => (
               <div key={i} style={{ background: tc.bgCard, border: `1px solid ${tc.border}`, borderRadius: 12, padding: '14px 16px' }}>
                 <div style={{ fontSize: 10, color: tc.textGhost, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8 }}>{k.label}</div>

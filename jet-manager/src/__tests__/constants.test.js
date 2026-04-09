@@ -381,7 +381,7 @@ describe('recalcVentasMensuales', () => {
   it('Venta completada suma ingresos e IVA', () => {
     const ventas = [{
       estado: 'completada', fecha: '2026-03-15',
-      ingresoNeto: 100000, ivaDebito: 19000,
+      neto: 100000, ingresoNeto: 100000, ivaDebito: 19000,
       tipoDocumento: 'boleta',
     }]
     const meses = recalcVentasMensuales(ventas, [], '14d8', [], [], 2026)
@@ -409,7 +409,7 @@ describe('recalcVentasMensuales', () => {
   it('PPM se calcula correctamente (14D8 tasa permanente 0.2%)', () => {
     const ventas = [{
       estado: 'completada', fecha: '2026-01-15',
-      ingresoNeto: 1000000, ivaDebito: 190000,
+      neto: 1000000, ingresoNeto: 1000000, ivaDebito: 190000,
       tipoDocumento: 'boleta',
     }]
     const meses = recalcVentasMensuales(ventas, [], '14d8', [], [], 2026)

@@ -6,6 +6,8 @@ import {
 } from 'lucide-react'
 import { formatCLP, MESES, MESES_FULL, normalizarRegimen, labelRegimen, tasaPPM, calcGastosOperativos } from './constants.js'
 import { DARK } from './theme.js'
+import { EVENT_LABELS, SEVERITY_COLORS, SEVERITY } from './services/bitacora.js'
+import { runAnnualChecks, getReconciliationSummary } from './utils/reconciliation.js'
 
 // ─── Tab button ──────────────────────────────────────────
 function TabBtn({ label, icon: Icon, active, onClick, tc }) {
@@ -227,6 +229,7 @@ const runChecks = (data, currentYear) => {
 export default function Auditoria({ data, currentYear, allData, years, onDataChange, t, isDark }) {
   const tc = t || DARK
   const [tab, setTab] = useState(0)
+  const [bitacoraFilter, setBitacoraFilter] = useState('all')
 
   const checks = useMemo(() => runChecks(data, currentYear), [data, currentYear])
   const passed = checks.filter(c => c.status === 'pass').length
@@ -537,54 +540,106 @@ export default function Auditoria({ data, currentYear, allData, years, onDataCha
         </div>
       )}
 
-      {/* ═══ TAB 3: Registro de Cambios ═══ */}
-      {tab === 3 && (
+      {/* ═══ TAB 3: Registro de Cambios (Bitácora Mejorada) ═══ */}
+      {tab === 3 && (() => {
+        const severityFilter = bitacoraFilter || 'all'
+        const filtered = changelog.filter(entry => {
+          if (severityFilter === 'all') return true
+          return (entry.severity || 'info') === severityFilter
+        })
+        return (
         <div>
+          {/* Filtros de severidad */}
+          <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+            {[
+              { id: 'all', label: 'Todos', color: tc.accentText },
+              { id: 'critical', label: 'Críticos', color: '#ef4444' },
+              { id: 'warn', label: 'Advertencias', color: '#f59e0b' },
+              { id: 'info', label: 'Info', color: '#3b82f6' },
+            ].map(f => (
+              <button key={f.id} onClick={() => setBitacoraFilter(f.id)} style={{
+                padding: '4px 12px', borderRadius: 6, fontSize: 10.5, fontWeight: 600,
+                border: `1px solid ${severityFilter === f.id ? f.color : tc.borderFaint}`,
+                background: severityFilter === f.id ? `${f.color}18` : 'transparent',
+                color: severityFilter === f.id ? f.color : tc.textFaint, cursor: 'pointer',
+              }}>{f.label} ({f.id === 'all' ? changelog.length : changelog.filter(e => (e.severity || 'info') === f.id).length})</button>
+            ))}
+          </div>
+
+          {/* Reconciliación cruzada */}
+          {(() => {
+            const checks = runAnnualChecks(data, currentYear)
+            const summary = getReconciliationSummary(checks)
+            const failures = checks.filter(c => !c.pass)
+            return (
+              <div style={{ background: tc.bgCard, border: `1px solid ${tc.border}`, borderRadius: 14, padding: '14px 18px', marginBottom: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                  <ShieldCheck size={15} color={summary.failures > 0 ? '#ef4444' : summary.warnings > 0 ? '#f59e0b' : '#10b981'} />
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: tc.textPrimary }}>Reconciliación cruzada</span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11, color: summary.failures > 0 ? '#ef4444' : '#10b981', fontWeight: 600 }}>
+                    {summary.score}% consistente
+                  </span>
+                </div>
+                {failures.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {failures.slice(0, 10).map((f, i) => (
+                      <div key={i} style={{ fontSize: 11, color: f.severity === 'fail' ? '#ef4444' : '#f59e0b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {f.severity === 'fail' ? <XCircle size={12} /> : <AlertTriangle size={12} />}
+                        <span>{f.label}: {f.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: '#10b981' }}>Todos los módulos están consistentes entre sí.</div>
+                )}
+              </div>
+            )
+          })()}
+
           <div style={{ background: tc.bgCard, border: `1px solid ${tc.border}`, borderRadius: 14, overflow: 'hidden' }}>
             <div style={{ padding: '16px 22px', borderBottom: `1px solid ${tc.border}`, display: 'flex', alignItems: 'center', gap: 10 }}>
               <ClipboardList size={16} color={tc.accentText} />
               <span style={{ fontSize: 13.5, fontWeight: 700, color: tc.textPrimary }}>Bitácora de Operaciones</span>
-              <span style={{ marginLeft: 'auto', fontSize: 11, color: tc.textMuted }}>{changelog.length} entrada(s)</span>
+              <span style={{ marginLeft: 'auto', fontSize: 11, color: tc.textMuted }}>{filtered.length} entrada(s)</span>
             </div>
-            {changelog.length === 0 ? (
+            {filtered.length === 0 ? (
               <div style={{ padding: '32px 22px', textAlign: 'center' }}>
                 <Activity size={28} color={tc.textGhost} style={{ marginBottom: 10 }} />
-                <div style={{ fontSize: 13, color: tc.textFaint }}>Sin registros de cambios aún</div>
-                <div style={{ fontSize: 11, color: tc.textGhost, marginTop: 4 }}>Las operaciones (bloqueo F29, cambio de régimen, etc.) se registrarán aquí automáticamente.</div>
+                <div style={{ fontSize: 13, color: tc.textFaint }}>Sin registros de cambios</div>
+                <div style={{ fontSize: 11, color: tc.textGhost, marginTop: 4 }}>Las operaciones se registrarán aquí automáticamente.</div>
               </div>
             ) : (
-              [...changelog].reverse().map((entry, i) => {
-                const actionColors = {
-                  f29_locked: { color: '#3b82f6', label: 'Bloqueado' },
-                  f29_unlocked: { color: '#f59e0b', label: 'Desbloqueado' },
-                  f29_paid: { color: '#10b981', label: 'Pagado' },
-                  f29_unpaid: { color: '#f97316', label: 'Desmarcado' },
-                  regime_changed: { color: '#8b5cf6', label: 'Régimen' },
-                  data_import: { color: '#06b6d4', label: 'Datos' },
-                }
-                const ac = actionColors[entry.action] || { color: tc.textMuted, label: entry.action }
-                const fecha = new Date(entry.timestamp)
+              [...filtered].reverse().slice(0, 100).map((entry, i) => {
+                // Compat: soportar formato viejo (action/timestamp/details) y nuevo (type/ts/detail/severity)
+                const ts = entry.ts || entry.timestamp
+                const label = EVENT_LABELS[entry.type] || entry.action || entry.type || '?'
+                const detail = entry.detail || entry.details || ''
+                const severity = entry.severity || 'info'
+                const sevColor = SEVERITY_COLORS[severity] || tc.textMuted
+                const fecha = new Date(ts)
                 return (
                   <div key={i} style={{
-                    display: 'grid', gridTemplateColumns: '110px 80px 1fr',
-                    gap: 12, alignItems: 'center', padding: '10px 22px',
-                    borderBottom: i < changelog.length - 1 ? `1px solid ${tc.borderFaint}` : 'none',
+                    display: 'grid', gridTemplateColumns: '110px 14px 90px 1fr',
+                    gap: 8, alignItems: 'center', padding: '10px 22px',
+                    borderBottom: i < filtered.length - 1 ? `1px solid ${tc.borderFaint}` : 'none',
                     background: i % 2 === 0 ? 'transparent' : tc.bgRow,
                   }}>
                     <span style={{ fontSize: 11, color: tc.textFaint, fontFamily: "'JetBrains Mono',monospace" }}>
                       {fecha.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} {fecha.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
                     </span>
-                    <span style={{ padding: '2px 8px', borderRadius: 5, fontSize: 10, fontWeight: 700, background: `${ac.color}18`, color: ac.color, textAlign: 'center' }}>
-                      {ac.label}
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: sevColor, display: 'inline-block' }} />
+                    <span style={{ padding: '2px 8px', borderRadius: 5, fontSize: 10, fontWeight: 700, background: `${sevColor}18`, color: sevColor, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {label}
                     </span>
-                    <span style={{ fontSize: 12, color: tc.textSecond }}>{entry.details}</span>
+                    <span style={{ fontSize: 12, color: tc.textSecond, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</span>
                   </div>
                 )
               })
             )}
           </div>
         </div>
-      )}
+        )
+      })()}
     </div>
   )
 }

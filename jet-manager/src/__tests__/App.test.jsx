@@ -13,6 +13,7 @@ vi.mock('../storage.js', () => ({
     delete: vi.fn(),
     onError: vi.fn(() => () => {}),
     exportAll: vi.fn(() => ({})),
+    getUsage: vi.fn(() => ({ usedMB: 0.5, percentUsed: 10 })),
   },
 }))
 

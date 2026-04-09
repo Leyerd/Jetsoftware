@@ -309,7 +309,7 @@ export default function Calendario({ data, currentYear, t, isDark }) {
             Calendario Tributario
           </h1>
           <p style={{ fontSize: 12.5, color: tc.textFaint }}>
-            {currentYear} · {labelRegimen(regime)} · PPM {(tasaPPM(regime) * 100).toFixed(3).replace(/\.?0+$/, '')}% · Hoy: {DIA_HOY}/{MES_HOY}/{AÑO_HOY}
+            {currentYear} · {labelRegimen(regime)} · PPM {(tasaPPM(regime, 0, currentYear) * 100).toFixed(3).replace(/\.?0+$/, '')}% · Hoy: {DIA_HOY}/{MES_HOY}/{AÑO_HOY}
           </p>
         </div>
         {/* Selector año */}
