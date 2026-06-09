@@ -83,15 +83,18 @@ Para detener el servidor: presiona `Ctrl + C` en la terminal.
 
 | Módulo | Estado |
 |--------|--------|
-| Dashboard principal | ✅ Fase 1 — Completado |
-| Gestión de Inventario | 🔄 Fase 2 — Próximamente |
-| Importaciones | 🔄 Fase 3 — Próximamente |
-| Ventas | 🔄 Fase 3 — Próximamente |
-| Formulario 29 (IVA) | 🔄 Fase 4 — Próximamente |
-| Contabilidad General | 🔄 Fase 5 — Próximamente |
-| Formulario 22 (Renta) | 🔄 Fase 6 — Próximamente |
-| Análisis de Rentabilidad | 🔄 Fase 7 — Próximamente |
-| Mis Finanzas (Dueño) | 🔄 Fase 8 — Próximamente |
+| Dashboard principal | ✅ |
+| Gestión de Inventario (CPP) | ✅ |
+| Importaciones (costeo CIF + aduana) | ✅ |
+| Ventas | ✅ |
+| Formulario 29 (IVA / PPM) | ✅ |
+| Contabilidad General y Libros | ✅ |
+| Formulario 22 (Renta) | ✅ |
+| Honorarios y retenciones | ✅ |
+| Activos fijos y depreciación | ✅ |
+| Análisis de Rentabilidad | ✅ |
+| Proyecciones | ✅ |
+| Mis Finanzas / Retiros (Dueño) | ✅ |
 
 ---
 
@@ -102,7 +105,23 @@ Para detener el servidor: presiona `Ctrl + C` en la terminal.
 | `npm run dev` | Inicia el servidor de desarrollo |
 | `npm run build` | Genera versión optimizada para producción |
 | `npm run preview` | Previsualiza la versión de producción |
+| `npm test` | Corre la batería de pruebas (Vitest) |
 
 ---
 
-Desarrollado para Empresa Jet — EIRL · Chile · 2025
+## 🧮 Arquitectura y cálculos
+
+La lógica financiera/tributaria pura vive separada de la UI para poder testearla:
+
+- `src/constants.js` y `src/tax/` — motor tributario (IVA, PPM, F29, F22, IDPC, IGC,
+  retención de honorarios, arrastre de pérdidas, parámetros por año).
+- `src/calc/` — funciones puras de negocio: depreciación de activos fijos,
+  costeo de importación (CIF + ad valorem + IVA), indicadores de rentabilidad
+  (margen, ROI, precio mínimo), retiro seguro del dueño y regresión lineal.
+
+Todas están cubiertas por pruebas en `src/__tests__/` (**289 tests**). El sistema
+de diseño está centralizado en `src/theme.js` (temas claro/oscuro vía React Context).
+
+---
+
+Gestión Importadora · Sistema contable para EIRL importadora · Chile

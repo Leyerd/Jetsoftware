@@ -5,6 +5,7 @@ import {
   Clock, Truck, FileCheck, Info, ChevronRight, Eye,
 } from 'lucide-react'
 import { formatCLP, MESES_FULL, calcCPP } from './constants.js'
+import { calcAduana } from './calc/importacion.js'
 import { DARK } from './theme.js'
 import { validateNumber, validateDate, sanitizeString, errorMsgStyle } from './utils/validation.js'
 import { saveRateFromImport } from './utils/currencyHistory.js'
@@ -20,20 +21,8 @@ const ESTADOS = [
   { id:'recibido',   label:'Recibido',     color:'#2e9e6b', icon:CheckCircle2},
 ]
 
-// ─── Cálculo de aduana Chile ──────────────────────────────────────
-// Base: valor CIF (Cost + Insurance + Freight) en CLP
-// TLC Chile-China (vigente desde oct 2006): Ad Valorem = 0% para la mayoría de productos
-// Tasa MFN general (sin TLC): 6% sobre CIF
-// IVA importación: 19% sobre (CIF + Ad Valorem) — siempre aplica
-// Nota: compras ≤ USD 41 CIF por courier/postal a personas naturales: exentas de Ad Valorem e IVA
-// Nota 2: Tasa de despacho aduanero (0.5% CIF) fue eliminada en 2013 — ya NO aplica
-export const calcAduana = ({ productoCLP, fleteCLP, seguroCLP, adValoremPct = 0 }) => {
-  const cif       = (productoCLP||0) + (fleteCLP||0) + (seguroCLP||0)
-  const adValorem = Math.round(cif * (adValoremPct / 100))
-  const ivaImp    = Math.round((cif + adValorem) * 0.19)
-  const total     = adValorem + ivaImp
-  return { cif, adValorem, ivaImp, total }
-}
+// calcAduana se movió a ./calc/importacion.js (re-exportado para compatibilidad)
+export { calcAduana }
 
 const toClp = (val, moneda, tc) => {
   const n = parseFloat(val) || 0

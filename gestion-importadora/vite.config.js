@@ -8,11 +8,28 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/__tests__/setup.js',
   },
+  build: {
+    chunkSizeWarningLimit: 700,
+    rollupOptions: {
+      output: {
+        // Solo separamos react/react-dom (se usan completos, sin pérdida de
+        // tree-shaking) en un chunk cacheable entre despliegues. NO forzamos
+        // lucide-react ni recharts: dejarlos a Vite preserva el tree-shaking
+        // (importar todo el paquete inflaría el bundle inicial).
+        manualChunks(id) {
+          if (id.includes('node_modules/react-dom/') || id.includes('node_modules/react/') ||
+              id.includes('node_modules/scheduler/')) {
+            return 'vendor-react'
+          }
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['logo-full.png', 'logo-plane.png', 'logo-light.png'],
+      includeAssets: ['logo-full.png', 'logo-plane.png', 'logo-light.png', 'favicon.svg', 'logo-maskable.png'],
       manifest: {
         name: 'Gestión Importadora — Sistema Contable EIRL Chile',
         short_name: 'Gestión Importadora',
@@ -22,8 +39,10 @@ export default defineConfig({
         display: 'standalone',
         start_url: '/',
         icons: [
-          { src: 'logo-plane.png', sizes: '192x192', type: 'image/png' },
-          { src: 'logo-full.png',  sizes: '512x512', type: 'image/png' },
+          { src: 'logo-plane.png',       sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'logo-full.png',        sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'logo-maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+          { src: 'logo-maskable.png',    sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

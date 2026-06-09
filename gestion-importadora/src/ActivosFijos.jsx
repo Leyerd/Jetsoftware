@@ -4,6 +4,7 @@ import {
   ChevronDown, Building2, Wrench, Monitor, Truck, HardHat,
 } from 'lucide-react'
 import { formatCLP, normalizarRegimen, calcCreditoArt33bis } from './constants.js'
+import { calcDepreciacion as calcDep } from './calc/depreciacion.js'
 import { DARK } from './theme.js'
 
 // ─── Categorías y vida útil SII ────────────────────────────────────
@@ -22,29 +23,7 @@ const METODOS = [
   { value: 'instantanea', label: 'Gasto Inmediato (instantánea)' },
 ]
 
-// ─── Cálculo depreciación ──────────────────────────────────────────
-const calcDep = (activo, currentYear) => {
-  const val = activo.valorAdquisicion || 0
-  const vida = activo.vidaUtilAnos || 1
-  const met = activo.metodoDepreciacion || 'normal'
-  const yearAdq = new Date(activo.fechaAdquisicion + 'T12:00:00').getFullYear()
-  const anosTranscurridos = Math.max(0, currentYear - yearAdq)
-
-  let depAnual
-  if (met === 'instantanea') {
-    depAnual = val
-  } else if (met === 'acelerada') {
-    depAnual = Math.ceil(val / Math.max(1, Math.floor(vida / 3)))
-  } else {
-    depAnual = Math.ceil(val / vida)
-  }
-
-  const depAcumulada = Math.min(val, depAnual * anosTranscurridos)
-  const valorLibro = val - depAcumulada
-  const totalmenteDepreciado = valorLibro <= 0
-
-  return { depAnual, depAcumulada, valorLibro, anosTranscurridos, totalmenteDepreciado }
-}
+// calcDep (depreciación) se movió a ./calc/depreciacion.js
 
 // ─── Modal Alta / Edición ──────────────────────────────────────────
 function ActivoModal({ activo, onSave, onClose, esProPyme, t }) {

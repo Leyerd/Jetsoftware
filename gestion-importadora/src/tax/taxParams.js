@@ -125,7 +125,20 @@ export const getParamsForYear = (year) => {
 
 // Lista años explicitamente configurados (para UI/tests)
 export const getConfiguredYears = () => {
-  return Object.keys(TAX_PARAMS).filter(k => k !== 'default').map(Number).sort()
+  return Object.keys(TAX_PARAMS).filter(k => k !== 'default').map(Number).sort((a, b) => a - b)
+}
+
+// ¿El año tiene parámetros tributarios propios configurados?
+export const isYearConfigured = (year) => Boolean(TAX_PARAMS[year])
+
+// Estado de los parámetros para un año — permite avisar en la UI cuando se
+// están usando valores provisionales (extrapolados) en vez de oficiales.
+export const getYearParamStatus = (year) => {
+  if (TAX_PARAMS[year]) return { configured: true, source: 'exacto', ref: year }
+  const ys = getConfiguredYears()
+  if (ys.length === 0) return { configured: false, source: 'default', ref: null }
+  if (year < ys[0]) return { configured: false, source: 'historico', ref: ys[0] }
+  return { configured: false, source: 'default', ref: ys[ys.length - 1] }
 }
 
 export default TAX_PARAMS

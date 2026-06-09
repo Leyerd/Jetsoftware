@@ -3,11 +3,12 @@ import {
   LayoutDashboard, Package, Ship, ShoppingCart, BookOpen,
   FileText, TrendingUp, Wallet, Settings, Bell,
   ChevronDown, ChevronUp, X, Globe, Layers, Sun, Moon,
-  Plus, RefreshCw, User, Users, Calendar, Receipt,
+  Plus, RefreshCw, User, Users, Calendar, Receipt, AlertTriangle,
 } from 'lucide-react'
 import { storage } from './storage.js'
 import { saveCurrencyRate } from './utils/currencyHistory.js'
 import { NAV, MESES_FULL, makeSampleData, recalcVentasMensuales, normalizarRegimen, labelRegimen, REGIMENES, tasaPPM, tasaIDPC, carryOverYear } from './constants.js'
+import { getYearParamStatus } from './tax/taxParams.js'
 import { detectChanges, appendEntries, createEntry, EVENT_TYPES } from './services/bitacora.js'
 import { performAutoBackup, startAutoBackup, stopAutoBackup } from './services/autoBackup.js'
 import { performCloudBackup, startCloudBackup, stopCloudBackup, isConnected as gdriveIsConnected } from './services/googleDriveBackup.js'
@@ -596,6 +597,7 @@ export default function App() {
 
             {/* Tema */}
             <button onClick={toggleTheme}
+              aria-label={isDark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
               style={{ width: 33, height: 33, borderRadius: 8, border: `1px solid ${t.border}`, background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               title={isDark ? 'Modo claro' : 'Modo oscuro'}
               onMouseEnter={e => e.currentTarget.style.background = isDark ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)'}
@@ -605,7 +607,7 @@ export default function App() {
 
             {/* Bell */}
             <div style={{ position: 'relative' }}>
-              <button style={{ width: 33, height: 33, borderRadius: 8, border: `1px solid ${t.border}`, background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <button aria-label="Notificaciones" title="Notificaciones" style={{ width: 33, height: 33, borderRadius: 8, border: `1px solid ${t.border}`, background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 <Bell size={14} color={t.textGhost} />
               </button>
               <div style={{ position: 'absolute', top: 8, right: 8, width: 5, height: 5, borderRadius: '50%', background: '#ef4444', border: `1px solid ${t.bgSidebar}` }} />
@@ -613,9 +615,9 @@ export default function App() {
 
             {/* User */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', borderRadius: 8, border: `1px solid ${t.border}` }}>
-              <div style={{ width: 25, height: 25, borderRadius: 7, background: 'linear-gradient(135deg,#c75f1e,#177a89)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 800, color: 'white' }}>I</div>
+              <div style={{ width: 25, height: 25, borderRadius: 7, background: 'linear-gradient(135deg,#c75f1e,#177a89)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 800, color: 'white' }}>{(data.empresa?.razonSocial || 'Mi Importadora').trim().charAt(0).toUpperCase()}</div>
               <div>
-                <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textSecond, lineHeight: 1 }}>Mi Importadora</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: t.textSecond, lineHeight: 1 }}>{data.empresa?.razonSocial || 'Mi Importadora'}</div>
                 <div style={{ fontSize: 8.5, color: t.textXGhost, marginTop: 1 }}>EIRL · {currentYear}</div>
               </div>
             </div>
@@ -652,6 +654,18 @@ export default function App() {
           })()}
 
           <main style={{ flex: 1, overflowY: 'auto', padding: '18px 20px', background: t.bg }}>
+           {(() => {
+             const st = getYearParamStatus(currentYear)
+             if (st.configured) return null
+             return (
+               <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 13px', marginBottom: 14, borderRadius: 10, border: `1px solid ${t.yellow}`, background: isDark ? 'rgba(201,161,74,0.10)' : 'rgba(201,161,74,0.10)', color: t.textSecond, fontSize: 12 }}>
+                 <AlertTriangle size={15} color={t.yellow} style={{ flexShrink: 0 }} />
+                 <span>
+                   El año <strong>{currentYear}</strong> no tiene parámetros tributarios oficiales cargados — se usan valores provisionales{st.ref ? ` basados en ${st.ref}` : ''}. Verifica tasas y tramos (IGC/UTM/UTA) antes de presentar declaraciones.
+                 </span>
+               </div>
+             )
+           })()}
            <React.Suspense fallback={<LazyFallback t={t} />}>
            <ModuleErrorBoundary key={mod + '-' + currentYear} t={t}>
             {mod === 'dashboard'     && <Dashboard     data={data} currentYear={currentYear} allData={allData} years={years} t={t} isDark={isDark} usdRate={usdRate} utmRate={utmRate} />}

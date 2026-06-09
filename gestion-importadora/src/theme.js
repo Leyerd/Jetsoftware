@@ -38,6 +38,14 @@ export const DARK = {
   yellow:  '#d9b45e',
   orange:  '#e07b39',
   cyan:    '#3ba9ba',
+
+  // Semánticos (estados) — alias de marca para centralizar futuros restyles
+  success:  '#3fb985',
+  warning:  '#d9b45e',
+  danger:   '#f0816b',
+  info:     '#3ba9ba',
+  positive: '#3fb985',
+  negative: '#f0816b',
 }
 
 export const LIGHT = {
@@ -76,4 +84,12 @@ export const LIGHT = {
   yellow:  '#c9a14a',
   orange:  '#e07b39',
   cyan:    '#1f8a9b',
+
+  // Semánticos (estados) — alias de marca para centralizar futuros restyles
+  success:  '#2e9e6b',
+  warning:  '#c9a14a',
+  danger:   '#cc4b37',
+  info:     '#1f8a9b',
+  positive: '#2e9e6b',
+  negative: '#cc4b37',
 }

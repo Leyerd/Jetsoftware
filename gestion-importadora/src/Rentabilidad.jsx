@@ -10,6 +10,7 @@ import {
   Line, ReferenceLine, Cell,
 } from 'recharts'
 import { MESES, formatCLP } from './constants.js'
+import { margenBruto as fnMargenBruto, roi as fnRoi, precioMinimoMargen, valorizacionInventario } from './calc/rentabilidad.js'
 import { DARK } from './theme.js'
 
 // ─── Helpers ──────────────────────────────────────────────
@@ -51,9 +52,7 @@ function SimuladorPrecio({ producto, tc, isDark }) {
   const markup    = costoUnit > 0 ? ((precio / costoUnit - 1) * 100) : 0
 
   // precio mínimo para al menos 20% de margen
-  const precioMin20 = costoUnit > 0 && comision < 100
-    ? Math.ceil(costoUnit / ((1 - comision/100) * 0.80))
-    : 0
+  const precioMin20 = precioMinimoMargen(costoUnit, comision, 0.20)
 
   const inpStyle = {
     padding: '8px 11px', borderRadius: 8, border: `1px solid ${tc.borderInput}`,
@@ -125,11 +124,11 @@ export default function Rentabilidad({ data, currentYear, t, isDark }) {
       const ivaDebitoTotal    = ventasProd.reduce((a, v) => a + (v.ivaDebito || 0), 0)
       const comisionesTotal   = ventasProd.reduce((a, v) => a + (v.comision || 0), 0)
       const utilidadBruta     = ingresosNetos - costoTotal
-      const margenBruto       = ingresosNetos > 0 ? (utilidadBruta / ingresosNetos * 100) : 0
+      const margenBruto       = fnMargenBruto(ingresosNetos, costoTotal)
 
       // Stock valorizado (CPP — Art. 30 LIR)
       const costoRef    = prod.costoCPP || prod.ultimoCostoTotal || 0
-      const stockValor  = (prod.stock || 0) * costoRef
+      const stockValor  = valorizacionInventario(prod.stock, costoRef)
       const precioVenta = prod.precioVenta || 0
       const costoUnit   = costoRef
       const margenUnit  = costoUnit > 0 ? ((precioVenta - costoUnit) / precioVenta * 100) : 0
@@ -164,7 +163,7 @@ export default function Rentabilidad({ data, currentYear, t, isDark }) {
       const ingresosEstim = unidadesVendidas * (prod?.precioVenta || 0) *
         (1 - (prod?.precioVenta ? 0.13 : 0)) // estimado si no hay ventas reales
       const ingresoReal = ventasLote.reduce((a, v) => a + (v.ingresoNeto||0), 0)
-      const roi = costoLote > 0 ? ((ingresoReal - costoLote) / costoLote * 100) : 0
+      const roi = fnRoi(ingresoReal, costoLote)
       const margen = (ingresoReal + costoLote) > 0
         ? (ingresoReal - costoLote) / (ingresoReal + costoLote) * 100 : 0
 

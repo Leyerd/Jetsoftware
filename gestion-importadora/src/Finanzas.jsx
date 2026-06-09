@@ -9,6 +9,7 @@ import {
   ResponsiveContainer, ReferenceLine, BarChart, Bar,
 } from 'recharts'
 import { MESES, MESES_FULL, formatCLP, normalizarRegimen, tasaPPM, labelRegimen, calcIGC, TRAMOS_IGC_UTA, calcGastosOperativos } from './constants.js'
+import { retiroSeguroMes as fnRetiroMes, retiroSeguroAnual as fnRetiroAnual, disponibleRetiro, semaforoRetiro } from './calc/finanzas.js'
 import { DARK } from './theme.js'
 
 // ─── AUDIT LEGAL ────────────────────────────────────────────
@@ -122,7 +123,7 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
           .reduce((a, v) => a + (v.ivaDebito || 0), 0)
       : 0
 
-    const retiroSeguroMes = Math.max(0, Math.round((utilidadMesActual * 0.80) - ivaPendienteMes))
+    const retiroSeguroMes = fnRetiroMes(utilidadMesActual, ivaPendienteMes)
 
     // Retiro anual acumulado seguro:
     // RLI proyectada del año × 80% (colchón) - IGC proyectado - IVA pendiente anual
@@ -131,8 +132,8 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
       declaraciones.filter(d => d.bloqueado).reduce((a, d) => a + Math.max(0, d.ivaAPagar||0), 0)
     )
     const igcProyectado = igcFinal
-    const retiroSeguroAnual = Math.max(0, Math.round(rli * 0.80 - igcProyectado - ivaTotalPendiente))
-    const disponibleAun = Math.max(0, retiroSeguroAnual - totalRetirado)
+    const retiroSeguroAnual = fnRetiroAnual(rli, igcProyectado, ivaTotalPendiente)
+    const disponibleAun = disponibleRetiro(retiroSeguroAnual, totalRetirado)
 
     // Por mes
     const porMes = MESES.map((mes, i) => {
@@ -170,7 +171,7 @@ export default function Finanzas({ data, currentYear, utmDic, onDataChange, t, i
 
   // Semáforo retiro seguro
   const retiroRatio = calc.rli > 0 ? (calc.totalRetirado / calc.rli) : 0
-  const semaforo = retiroRatio > 1 ? 'rojo' : retiroRatio > 0.8 ? 'amarillo' : 'verde'
+  const semaforo = semaforoRetiro(calc.totalRetirado, calc.rli)
   const semaforoColor = { verde: '#3fb985', amarillo: '#d9b45e', rojo: '#f87171' }[semaforo]
   const semaforoMsg   = {
     verde:    'Retiros saludables — dentro del rango de la utilidad',

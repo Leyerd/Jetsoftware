@@ -9,6 +9,7 @@ import {
   Calendar, Truck, Info, ShoppingCart, Layers, Scale, ClipboardList, Edit3,
 } from 'lucide-react'
 import { formatCLP, MESES, MESES_FULL, calcIGC, TRAMOS_IGC_UTA, tasaIDPC, calcIDPC, tasaPPM, factorCreditoIDPC, REGIMENES } from './constants.js'
+import { linearReg } from './calc/regresion.js'
 import { DARK } from './theme.js'
 
 // ─── Helpers ──────────────────────────────────────────────
@@ -17,18 +18,7 @@ const mono = { fontFamily: "'JetBrains Mono',monospace" }
 const fmtDias = (d) => d >= 999 ? '∞' : d > 365 ? '365+' : Math.round(d)
 // calcIGC y TRAMOS_IGC_UTA centralizados en constants.js
 
-// Regresión lineal simple
-const linearReg = (points) => {
-  const n = points.length
-  if (n < 2) return { slope: 0, intercept: points[0]?.y || 0 }
-  let sx = 0, sy = 0, sxy = 0, sxx = 0
-  points.forEach(p => { sx += p.x; sy += p.y; sxy += p.x * p.y; sxx += p.x * p.x })
-  const denom = n * sxx - sx * sx
-  if (denom === 0) return { slope: 0, intercept: sy / n }
-  const slope = (n * sxy - sx * sy) / denom
-  const intercept = (sy - slope * sx) / n
-  return { slope, intercept }
-}
+// linearReg (regresión lineal) se movió a ./calc/regresion.js
 
 // ─── Mini bar visualization ────────────────────────────────
 function MiniBar({ value, max, color, tc, height = 22 }) {
